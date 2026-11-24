@@ -136,8 +136,9 @@ export async function uploadSeatChartImage(
 
   const { data: sessionData } = await supabase.auth.getSession();
   const accessToken = sessionData.session?.access_token || (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string);
-  // Signed-in teachers upload into their own folder; guests into a shared guest folder.
-  const ownerFolder = sessionData.session?.user?.id || 'guest';
+  // Only signed-in teachers may upload; files go into their own folder.
+  const ownerFolder = sessionData.session?.user?.id;
+  if (!ownerFolder) throw new Error('请先登录后再上传座位图');
 
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 2; attempt++) {

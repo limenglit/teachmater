@@ -1,0 +1,1 @@
+DROP POLICY IF EXISTS "Seat chart guest uploads" ON storage.objects;
