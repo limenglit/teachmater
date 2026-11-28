@@ -33,6 +33,22 @@ describe('ExportButtons', () => {
     });
   });
 
+  it.each([true, false])('passes independent number-printing choice %s with number sorting', async printStudentNumber => {
+    const index = [{ name: '张伟', studentNumber: '2', row: 1, col: 1 }];
+    render(<ExportButtons targetRef={ref} filename="seatmap" getSeatIndex={() => index} />);
+    if (!printStudentNumber) fireEvent.click(screen.getByRole('checkbox', { name: '打印学号' }));
+    fireEvent.click(screen.getByText('PDF'));
+    await waitFor(() => expect(exportLib.exportToPDF).toHaveBeenCalledWith(ref.current, 'seatmap', 'seatmap', index, undefined, { sortByStudentNumber: true, printStudentNumber }));
+  });
+
+  it('passes name sorting while keeping number printing enabled', async () => {
+    const index = [{ name: '张伟', studentNumber: '2', row: 1, col: 1 }];
+    render(<ExportButtons targetRef={ref} filename="seatmap" getSeatIndex={() => index} />);
+    fireEvent.click(screen.getByRole('checkbox', { name: '按学号排序' }));
+    fireEvent.click(screen.getByText('PDF'));
+    await waitFor(() => expect(exportLib.exportToPDF).toHaveBeenCalledWith(ref.current, 'seatmap', 'seatmap', index, undefined, { sortByStudentNumber: false, printStudentNumber: true }));
+  });
+
   it('uses custom title when provided', async () => {
     render(<ExportButtons targetRef={ref} filename="default-name" />);
     const input = screen.getByPlaceholderText(/导出名称/);

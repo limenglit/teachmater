@@ -34,7 +34,7 @@ import { saveCloudSeatHistory, fetchCloudSeatHistory, migrateLocalToCloudOnce, d
 import { useLanguage, tFormat } from '@/contexts/LanguageContext';
 
 interface Props {
-  students: { id: string; name: string; organization?: string; title?: string }[];
+  students: { id: string; name: string; studentNumber?: string; organization?: string; title?: string }[];
 }
 
 type BanquetSeatMode = 'tableRoundRobin' | 'tableGrouped' | 'verticalS' | 'horizontalS' | 'orgTableStage';
@@ -1075,7 +1075,7 @@ export default function BanquetHall({ students }: Props) {
             titleValue={recordName}
             onTitleChange={setRecordName}
             hideTitleInput
-            getSeatIndex={() => buildTableSeatIndex(assignment, closedSeats, i => `T${i + 1}桌`)}
+            getSeatIndex={() => buildTableSeatIndex(assignment, closedSeats, i => `T${i + 1}桌`, new Map(students.map(s => [s.name, s.studentNumber])))}
             seatIndexNote="桌号与座位图 T1、T2… 对应"
           />
         )}

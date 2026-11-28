@@ -27,7 +27,7 @@ import { saveCloudSeatHistory, fetchCloudSeatHistory, migrateLocalToCloudOnce, d
 import { useLanguage, tFormat } from '@/contexts/LanguageContext';
 
 interface Props {
-  students: { id: string; name: string }[];
+  students: { id: string; name: string; studentNumber?: string }[];
 }
 
 type LabSeatMode = 'balanced' | 'groupRow' | 'verticalS' | 'horizontalS';
@@ -920,7 +920,7 @@ export default function ComputerLab({ students }: Props) {
             titleValue={recordName}
             onTitleChange={setRecordName}
             hideTitleInput
-            getSeatIndex={() => buildLabSeatIndex(assignment, closedSeats, { seatsPerRow: totalSeatsPerSide, showTop, showBottom })}
+            getSeatIndex={() => buildLabSeatIndex(assignment, closedSeats, { seatsPerRow: totalSeatsPerSide, showTop, showBottom }, new Map(students.map(s => [s.name, s.studentNumber])))}
             seatIndexNote={dualSide ? '第1排靠前方屏幕 · 上/下为长桌两侧 · 座号从左往右数' : '第1排靠前方屏幕 · 座号从左往右数'}
           />
         )}

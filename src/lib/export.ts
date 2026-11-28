@@ -1,6 +1,6 @@
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
-import { sortSeatIndex, planSeatIndexLayout, fitIndexName, seatIndexLabel, INDEX_PAGE, INDEX_CELL_GAP, INDEX_LETTER_SPACING, type SeatIndexEntry, type SeatIndexLayout } from './seat-index';
+import { prepareSeatPDFIndex, planSeatIndexLayout, fitIndexName, seatIndexLabel, INDEX_PAGE, INDEX_CELL_GAP, INDEX_LETTER_SPACING, type SeatIndexEntry, type SeatIndexLayout, type SeatPDFOptions } from './seat-index';
 import { get2d, drawTextBlock, drawIndexPage } from './canvas-text';
 import { withLegacyColors } from './html2canvas-colors';
 
@@ -232,7 +232,7 @@ export async function exportToPNG(element: HTMLElement, filename: string, title?
   link.click();
 }
 
-export async function exportToPDF(element: HTMLElement, filename: string, title?: string, seatIndex?: SeatIndexEntry[], seatIndexNote?: string) {
+export async function exportToPDF(element: HTMLElement, filename: string, title?: string, seatIndex?: SeatIndexEntry[], seatIndexNote?: string, options?: SeatPDFOptions) {
   const { canvas, scale: canvasScale } = await captureWithHeaderFooter(element, title || filename);
   const imgData = canvas.toDataURL('image/png');
   const imgW = canvas.width;
@@ -273,7 +273,7 @@ export async function exportToPDF(element: HTMLElement, filename: string, title?
   pdf.addImage(imgData, 'PNG', (pageW - scaledW) / 2, (pageH - scaledTotalH) / 2, scaledW, scaledTotalH);
 
   if (seatIndex && seatIndex.length > 0) {
-    const { sortBy, entries } = sortSeatIndex(seatIndex);
+    const { sortBy, entries } = prepareSeatPDFIndex(seatIndex, options);
     const layout = planSeatIndexLayout(entries);
     const pages = Math.ceil(entries.length / layout.perPage);
     for (let p = 0; p < pages; p++) {

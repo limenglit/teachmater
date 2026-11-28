@@ -1,7 +1,41 @@
 import { describe, it, expect } from 'vitest';
-import { buildClassroomSeatIndex, sortSeatIndex, planSeatIndexLayout, fitIndexName, buildTableSeatIndex, buildLabSeatIndex, seatIndexLabel } from './seat-index';
+import { buildClassroomSeatIndex, sortSeatIndex, prepareSeatPDFIndex, planSeatIndexLayout, fitIndexName, buildTableSeatIndex, buildLabSeatIndex, seatIndexLabel } from './seat-index';
 
 describe('seat index', () => {
+  const numbered = [
+    { name: '安琪', studentNumber: '30', row: 1, col: 1 },
+    { name: '张伟', studentNumber: '2', row: 1, col: 2 },
+    { name: '李娜', studentNumber: '10', row: 1, col: 3 },
+  ];
+  it('orders the printed list numerically when student-number sorting is selected', () => {
+    const result = prepareSeatPDFIndex(numbered, { sortByStudentNumber: true, printStudentNumber: true });
+    expect(result.entries.map(e => e.studentNumber)).toEqual(['2', '10', '30']);
+    expect(result.entries.map(e => e.col)).toEqual([2, 3, 1]);
+  });
+  it('orders by name instead when student-number sorting is not selected', () => {
+    expect(prepareSeatPDFIndex(numbered, { sortByStudentNumber: false, printStudentNumber: true }).entries.map(e => e.name)).toEqual(['安琪', '李娜', '张伟']);
+  });
+  it('omits printed student numbers without changing student-number order', () => {
+    const result = prepareSeatPDFIndex(numbered, { sortByStudentNumber: true, printStudentNumber: false });
+    expect(result.entries.map(e => e.name)).toEqual(['张伟', '李娜', '安琪']);
+    expect(result.entries.every(e => !('studentNumber' in e))).toBe(true);
+    expect(planSeatIndexLayout(result.entries).numberWidth).toBe(0);
+    expect(numbered.map(e => e.studentNumber)).toEqual(['30', '2', '10']);
+  });
+  it('retains printed student numbers when name sorting is selected', () => {
+    const result = prepareSeatPDFIndex(numbered, { sortByStudentNumber: false, printStudentNumber: true });
+    expect(result.entries.map(e => e.studentNumber)).toEqual(['30', '10', '2']);
+    expect(planSeatIndexLayout(result.entries).numberWidth).toBeGreaterThan(0);
+  });
+  it('puts missing numbers last and still includes every student', () => {
+    const result = prepareSeatPDFIndex([...numbered, { name: '阿明', row: 2, col: 1 }], { sortByStudentNumber: true, printStudentNumber: true });
+    expect(result.entries.map(e => e.name)).toEqual(['张伟', '李娜', '安琪', '阿明']);
+  });
+  it('carries roster numbers into table and lab PDF entries', () => {
+    const numbers = new Map([['张伟', '2026002']]);
+    expect(buildTableSeatIndex([['张伟']], [], () => 'T1桌', numbers)[0]?.studentNumber).toBe('2026002');
+    expect(buildLabSeatIndex([{ rowIndex: 0, side: 'top', students: ['张伟'] }], [], { seatsPerRow: 1, showTop: true, showBottom: false }, numbers)[0]?.studentNumber).toBe('2026002');
+  });
   it('gives row/seat numbers with door side as seat 1', () => {
     const e = buildClassroomSeatIndex([[null, '李娜'], ['张伟', null]], [], false);
     expect(e).toEqual([

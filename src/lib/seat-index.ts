@@ -11,6 +11,22 @@ export interface SeatIndexEntry {
 
 export const seatIndexLabel = (e: SeatIndexEntry) => e.label ?? `第${e.row}排${e.col}座`;
 
+export interface SeatPDFOptions {
+  sortByStudentNumber: boolean;
+  printStudentNumber: boolean;
+}
+
+/** Sort before removing numbers: printing and ordering are independent. */
+export function prepareSeatPDFIndex(entries: SeatIndexEntry[], options?: SeatPDFOptions): { sortBy: 'number' | 'pinyin'; entries: SeatIndexEntry[] } {
+  const sorted = sortSeatIndex(entries, options ? (options.sortByStudentNumber ? 'number' : 'pinyin') : 'auto');
+  return {
+    ...sorted,
+    entries: options?.printStudentNumber === false
+      ? sorted.entries.map(({ studentNumber: _number, ...entry }) => entry)
+      : sorted.entries,
+  };
+}
+
 /**
  * Table rooms (智慧教室, 宴会厅): the chart prints only the table name and
  * each student's name on a seat, so the index points to the table.
@@ -19,6 +35,7 @@ export function buildTableSeatIndex(
   tables: string[][],
   closedSeats: Iterable<string>,
   tableLabel: (tableIndex: number) => string,
+  numberByName?: Map<string, string | undefined>,
 ): SeatIndexEntry[] {
   const closed = new Set(closedSeats);
   const out: SeatIndexEntry[] = [];
@@ -26,7 +43,8 @@ export function buildTableSeatIndex(
     (people ?? []).forEach((raw, s) => {
       const name = (raw || '').trim();
       if (!name || closed.has(`${t}-${s}`)) return;
-      out.push({ name, row: t + 1, col: s + 1, label: tableLabel(t) });
+      const studentNumber = numberByName?.get(name);
+      out.push({ name, ...(studentNumber ? { studentNumber } : {}), row: t + 1, col: s + 1, label: tableLabel(t) });
     });
   });
   return out;
@@ -40,6 +58,7 @@ export function buildLabSeatIndex(
   groups: { rowIndex: number; side: 'top' | 'bottom'; students?: string[] }[],
   closedSeats: Iterable<string>,
   opts: { seatsPerRow: number; showTop: boolean; showBottom: boolean },
+  numberByName?: Map<string, string | undefined>,
 ): SeatIndexEntry[] {
   const closed = new Set(closedSeats);
   const dual = opts.showTop && opts.showBottom;
@@ -50,21 +69,24 @@ export function buildLabSeatIndex(
       const name = (raw || '').trim();
       if (!name || closed.has(`${g.rowIndex}-${g.side}-${c}`)) return;
       const side = dual ? (g.side === 'top' ? '上' : '下') : '';
-      out.push({ name, row: g.rowIndex + 1, col: c + 1, label: `第${g.rowIndex + 1}排${side}${c + 1}号` });
+      const studentNumber = numberByName?.get(name);
+      out.push({ name, ...(studentNumber ? { studentNumber } : {}), row: g.rowIndex + 1, col: c + 1, label: `第${g.rowIndex + 1}排${side}${c + 1}号` });
     });
   }
   return out;
 }
 
-/** Sort: by student number when every entry has one, else by pinyin. */
-export function sortSeatIndex(entries: SeatIndexEntry[]): { sortBy: 'number' | 'pinyin'; entries: SeatIndexEntry[] } {
-  const byNumber = entries.length > 0 && entries.every(e => (e.studentNumber ?? '').trim());
+/** Explicit numeric sorting puts missing numbers last; auto preserves legacy behavior. */
+export function sortSeatIndex(entries: SeatIndexEntry[], mode: 'auto' | 'number' | 'pinyin' = 'auto'): { sortBy: 'number' | 'pinyin'; entries: SeatIndexEntry[] } {
+  const byNumber = (mode === 'number' && entries.some(e => e.studentNumber?.trim())) || (mode === 'auto' && entries.length > 0 && entries.every(e => (e.studentNumber ?? '').trim()));
   const collator = new Intl.Collator('zh-Hans-CN-u-co-pinyin', { numeric: true });
-  const sorted = [...entries].sort((a, b) =>
-    byNumber
-      ? collator.compare(a.studentNumber!.trim(), b.studentNumber!.trim()) || collator.compare(a.name, b.name)
-      : collator.compare(a.name, b.name),
-  );
+  const sorted = [...entries].sort((a, b) => {
+    if (!byNumber) return collator.compare(a.name, b.name);
+    const aNumber = a.studentNumber?.trim() ?? '';
+    const bNumber = b.studentNumber?.trim() ?? '';
+    if (!aNumber || !bNumber) return Number(!aNumber) - Number(!bNumber) || collator.compare(a.name, b.name);
+    return collator.compare(aNumber, bNumber) || collator.compare(a.name, b.name);
+  });
   return { sortBy: byNumber ? 'number' : 'pinyin', entries: sorted };
 }
 
@@ -144,7 +166,7 @@ export const indexTextWidth = (text: string, px: number) =>
  */
 export function planSeatIndexLayout(entries: SeatIndexEntry[]): SeatIndexLayout {
   const maxNum = entries.reduce((m, e) => Math.max(m, (e.studentNumber ?? '').trim().length), 0);
-  const numberWidth = maxNum > 0 ? Math.ceil(maxNum * (12 * 0.62 + INDEX_LETTER_SPACING) + 6) : 0;
+  const numberWidth = maxNum > 0 ? Math.ceil(Math.max(indexTextWidth('学号', 11.5), maxNum * (12 * 0.62 + INDEX_LETTER_SPACING)) + 6) : 0;
   const usable = INDEX_PAGE.width - INDEX_PAGE.padX * 2;
   const colWidth = (n: number) => (usable - INDEX_PAGE.columnGap * (n - 1)) / n;
   const seatWidth = Math.max(INDEX_PAGE.seatWidth, ...entries.map(e => Math.ceil(indexTextWidth(seatIndexLabel(e), 12.5) + 8)));

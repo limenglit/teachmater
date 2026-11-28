@@ -35,7 +35,7 @@ import { saveCloudSeatHistory, fetchCloudSeatHistory, migrateLocalToCloudOnce, d
 import { useLanguage, tFormat } from '@/contexts/LanguageContext';
 
 interface Props {
-  students: { id: string; name: string; organization?: string; title?: string }[];
+  students: { id: string; name: string; studentNumber?: string; organization?: string; title?: string }[];
   frontDoorPosition?: 'top' | 'bottom' | 'left' | 'right';
   backDoorPosition?: 'top' | 'bottom' | 'left' | 'right';
   entryDoorMode?: 'front' | 'back' | 'both';
@@ -1368,7 +1368,7 @@ export default function SmartClassroom({
             titleValue={recordName}
             onTitleChange={setRecordName}
             hideTitleInput
-            getSeatIndex={() => buildTableSeatIndex(assignment, closedSeats, i => `第${i + 1}桌`)}
+            getSeatIndex={() => buildTableSeatIndex(assignment, closedSeats, i => `第${i + 1}桌`, new Map(students.map(s => [s.name, s.studentNumber])))}
             seatIndexNote="按桌号就座"
           />
         )}

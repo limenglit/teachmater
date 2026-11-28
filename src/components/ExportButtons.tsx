@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { FileImage, FileText, FileCode } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import { exportToPNG, exportToPDF, exportToSVG } from '@/lib/export';
 import type { SeatIndexEntry } from '@/lib/seat-index';
 import { toast } from '@/hooks/use-toast';
@@ -22,6 +23,9 @@ interface Props {
 
 export default function ExportButtons({ targetRef, filename, titleValue, onTitleChange, hideTitleInput = false, getSeatIndex, seatIndexNote }: Props) {
   const [customTitle, setCustomTitle] = useState('');
+  const [sortByStudentNumber, setSortByStudentNumber] = useState(true);
+  const [printStudentNumber, setPrintStudentNumber] = useState(true);
+  const optionsId = useId();
   const isControlled = typeof titleValue === 'string' && typeof onTitleChange === 'function';
   const currentTitle = isControlled ? titleValue : customTitle;
 
@@ -38,7 +42,7 @@ export default function ExportButtons({ targetRef, filename, titleValue, onTitle
         await exportToPNG(targetRef.current, exportTitle, exportTitle);
       } else if (type === 'pdf') {
         const index = getSeatIndex?.();
-        if (index?.length) await exportToPDF(targetRef.current, exportTitle, exportTitle, index, seatIndexNote);
+        if (index?.length) await exportToPDF(targetRef.current, exportTitle, exportTitle, index, seatIndexNote, { sortByStudentNumber, printStudentNumber });
         else await exportToPDF(targetRef.current, exportTitle, exportTitle);
       } else {
         await exportToSVG(targetRef.current, exportTitle, exportTitle);
@@ -50,7 +54,7 @@ export default function ExportButtons({ targetRef, filename, titleValue, onTitle
   };
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1.5">
       {!hideTitleInput && (
         <Input
           value={currentTitle}
@@ -80,6 +84,21 @@ export default function ExportButtons({ targetRef, filename, titleValue, onTitle
       <Button variant="outline" size="sm" onClick={() => handleExport('pdf')} className="gap-1.5 h-8 text-xs">
         <FileText className="w-3.5 h-3.5" /> PDF
       </Button>
+      {getSeatIndex && (
+        <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs border-0 p-0 min-w-0">
+          <legend className="sr-only">PDF 名单打印设置</legend>
+          <span className="text-muted-foreground">PDF 名单：</span>
+          <label htmlFor={`${optionsId}-sort`} className="flex items-center gap-1.5 cursor-pointer">
+            <Checkbox id={`${optionsId}-sort`} checked={sortByStudentNumber} onCheckedChange={value => setSortByStudentNumber(value === true)} />
+            按学号排序
+          </label>
+          <label htmlFor={`${optionsId}-number`} className="flex items-center gap-1.5 cursor-pointer">
+            <Checkbox id={`${optionsId}-number`} checked={printStudentNumber} onCheckedChange={value => setPrintStudentNumber(value === true)} />
+            打印学号
+          </label>
+          {!sortByStudentNumber && <span className="text-muted-foreground">按姓名拼音排序</span>}
+        </fieldset>
+      )}
     </div>
   );
 }

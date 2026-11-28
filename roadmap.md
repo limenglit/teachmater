@@ -16,3 +16,7 @@
 - [x] Add private single-phone rooms and PC QR receiver with fullscreen, rotation, pause and capture.
 - [x] Add mobile camera, supported screen sharing, photo casting and snapshot fallback with permission/error states.
 - [x] Verify two-browser transmission, room isolation and desktop/mobile rendering (camera snapshot fallback and photos delivered; second phone rejected; closing revokes access). Real phones and unrestricted WebRTC networks remain unverified.
+
+# Seat PDF printing choices
+- [x] Add independent student-number sorting and printing choices to all existing seat-index PDF scenes; leave seat positions unchanged.
+- [x] Verify sorting, hidden number layout and scene number lookup (38 tests passed); import a numbered roster and download all four PDF option combinations, checking native index text and rendered pages.
