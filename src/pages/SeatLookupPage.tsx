@@ -4,6 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { retryRead } from '@/lib/student-route';
 import { suggestNames, normalizeLookupName } from '@/lib/team-lookup';
 import { findSeatByName, findGroupByName, type SeatLookupPayload, type SeatLookupEntry } from '@/lib/seat-lookup';
+import { spokenSeatLabel } from '@/lib/seat-speech';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Search, MapPin } from 'lucide-react';
@@ -83,7 +84,8 @@ export default function SeatLookupPage() {
       synth.cancel();
       // WeChat/iOS sometimes leave the engine paused after cancel().
       try { synth.resume(); } catch { /* ignore */ }
-      const u = new SpeechSynthesisUtterance(`你的座位是，${label}`);
+      // 行 must be read háng, not xíng: speak the homophone-only copy.
+      const u = new SpeechSynthesisUtterance(`你的座位是，${spokenSeatLabel(label)}`);
       u.lang = 'zh-CN';
       u.rate = 0.9;
       synth.speak(u);
