@@ -109,6 +109,7 @@ export default function SeatChart() {
 
   const [entryDoorMode, setEntryDoorMode] = useState<EntryDoorMode>('front');
   const [checkinOpen, setCheckinOpen] = useState(false);
+  const [restoredSeatVersion, setRestoredSeatVersion] = useState(0);
   const [scene, setScene] = useState<SceneType>('classroom');
   const [rows, setRows] = useState(10);
   const [cols, setCols] = useState(8);
@@ -928,7 +929,7 @@ export default function SeatChart() {
     counts.forEach(c => { total += c; });
     return { total, duplicates };
   }, [seats, leaveNames]);
-  const { className: exportClassName, resolveQrCode, handleSessionCreated } = useSeatExportQr({
+  const { className: exportClassName, resolveQrCode, handleSessionCreated, reset: resetCheckinQr } = useSeatExportQr({
     seatData: seats,
     studentNames: checkinStudentNames,
     seatAssignmentReady: seatReadiness.ready,
@@ -945,6 +946,9 @@ export default function SeatChart() {
     restoredCrossClassRef.current = snapshot.crossClassSeating === true || snapshot.seats.flat().some(name => name && !snapshot.roster?.some(s => s.name === name));
     replaceStudents(restoreSeatRosterStudents(snapshot.seats || [], snapshot.roster, students));
     setLeavePool([]);
+    // Restoring another arrangement starts a fresh check-in draft, never edits attendance history.
+    setRestoredSeatVersion(version => version + 1);
+    resetCheckinQr();
     // Reset the edit baseline: loading history is not deleting roster members.
     syncedRosterRef.current = [];
     return roster;
@@ -1929,7 +1933,7 @@ export default function SeatChart() {
               </p>
             )}
             <MultiClassRosterLoader open={rosterLoaderOpen} onOpenChange={setRosterLoaderOpen} />
-            <SeatCheckinDialog open={checkinOpen} onOpenChange={setCheckinOpen} seatData={seats} studentNames={checkinStudentNames} rosterTotal={checkinRosterStats.total} duplicateRosterNames={checkinRosterStats.duplicates} seatAssignmentReady={seatReadiness.ready} seatAssignedCount={seatReadiness.assignedCount} sceneType="classroom"
+            <SeatCheckinDialog key={restoredSeatVersion} open={checkinOpen} onOpenChange={setCheckinOpen} seatData={seats} studentNames={checkinStudentNames} rosterTotal={checkinRosterStats.total} duplicateRosterNames={checkinRosterStats.duplicates} seatAssignmentReady={seatReadiness.ready} seatAssignedCount={seatReadiness.assignedCount} sceneType="classroom"
               sceneConfig={exportSceneConfig} className={recordName.trim()} pngFileName={recordName.trim() || t('seat.exportName')} onSessionCreated={({ checkinUrl }) => handleSessionCreated(checkinUrl)}
               onMergeGuests={(guests) => {
                 // Update local seat grid in-place

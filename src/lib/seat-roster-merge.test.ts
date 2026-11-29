@@ -49,6 +49,29 @@ describe('buildStudentsFromClasses', () => {
 });
 
 describe('snapshot roster restore', () => {
+  it('restores the numbered electrical attendee as 李鹏-电气', () => {
+    const roster = [{ name: '李鹏-电气', studentNumber: '4042' }];
+    const restored = restoreSeatRosterStudents([['李鹏-电气']], roster, [s('李鹏', { studentNumber: '4042' })]);
+    expect(restored.map(entry => [entry.name, entry.studentNumber])).toEqual([['李鹏-电气', '4042']]);
+    expect(seatedCheckinNames([restored.map(entry => entry.name)])).toEqual(['李鹏-电气']);
+  });
+
+  it('restores the numbered vehicle attendee as 李鹏-车辆', () => {
+    const roster = [{ name: '李鹏-车辆', studentNumber: '4025' }];
+    const restored = restoreSeatRosterStudents([['李鹏-车辆']], roster, [s('李鹏', { studentNumber: '4025' })]);
+    expect(restored.map(entry => [entry.name, entry.studentNumber])).toEqual([['李鹏-车辆', '4025']]);
+    expect(seatedCheckinNames([restored.map(entry => entry.name)])).toEqual(['李鹏-车辆']);
+  });
+
+  it('restores a 685-person workspace to 616 seats with 616 unique check-in names', () => {
+    const names = ['李鹏-电气', '李鹏-车辆', ...Array.from({ length: 614 }, (_, i) => `学员${i}`)];
+    const seats = [names];
+    const current = Array.from({ length: 685 }, (_, i) => s(`旧学员${i}`));
+    expect(restoreSeatRosterStudents(seats, names.map(name => ({ name })), current)).toHaveLength(616);
+    expect(seatedCheckinNames(seats)).toHaveLength(616);
+    expect(seatedCheckinNames(seats)).not.toContain('李鹏');
+  });
+
   it('builds the check-in list from 616 seated people only, never the oversized workspace', () => {
     const seats = [Array.from({ length: 616 }, (_, i) => `学员${i}`), [null, '']];
     expect(seatedCheckinNames(seats)).toHaveLength(616);

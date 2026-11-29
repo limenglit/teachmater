@@ -30,3 +30,7 @@
 - [x] Replace rather than append the restored workspace roster; keep only occupied-seat identities and clear unrelated leave state.
 - [x] Build classroom check-in candidates and saved seat rosters only from occupied seats; preserve actual attendance records and duplicate-name warnings.
 - [x] Passed 35 regression tests; signed-in browser restored 700 workspace entries / 1100 saved entries to 616 seats, verified matching check-in candidates, repeated restore, cloud save/readback and reload, and removed temporary cloud rows. Duplicate names still require disambiguation; real attendance records were not modified.
+# Restored check-in roster and duplicate identities
+- [x] Repaired all 19 report histories: 4042 → 李鹏-电气, 4025 → 李鹏-车辆, retaining all 616 occupied seat locations.
+- [x] Reset stale check-in draft and QR selection on classroom history/startup restoration; historical attendance remains unchanged.
+- [x] Passed 38 regression tests; signed-in browser restored a 685-entry snapshot to 616 roster/seat/check-in names, created/read back a real QR session, restored again to a fresh draft and reloaded with 616 seats; removed temporary cloud history/session.
