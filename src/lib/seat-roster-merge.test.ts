@@ -5,6 +5,8 @@ import {
   missingFromRoster,
   allowedSeatNames,
   toSnapshotRoster,
+  completeSeatRoster,
+  restoreSeatGrid,
 } from './seat-roster-merge';
 import type { Student } from '@/hooks/useStudentStore';
 
@@ -45,6 +47,35 @@ describe('buildStudentsFromClasses', () => {
 });
 
 describe('snapshot roster restore', () => {
+  it('restores all 616 seats from four classes despite a doctoral-only roster', () => {
+    const batches = [69, 114, 237, 196];
+    const names = batches.flatMap((count, batch) => Array.from({ length: count }, (_, i) => `班${batch}学员${i}`));
+    const seats = Array.from({ length: 22 }, (_, r) => Array.from({ length: 28 }, (_, c) => names[r * 28 + c] ?? null));
+    const doctoral = names.slice(420).map(name => ({ name, organization: '博士' }));
+    const grid = restoreSeatGrid(seats, 22, 28);
+    expect(grid).toEqual(seats);
+    expect(grid.flat().filter(Boolean)).toHaveLength(616);
+    const roster = completeSeatRoster(grid, doctoral);
+    expect(roster).toHaveLength(616);
+    expect(missingFromRoster(roster, doctoral.map(entry => s(entry.name, entry)))).toHaveLength(420);
+    expect(roster.find(entry => entry.name === names[420])?.organization).toBe('博士');
+  });
+
+  it('preserves legacy cells and extends undersized dimensions without moving seats', () => {
+    const seats = [['甲', null, '乙'], [null, '丙', null]];
+    expect(restoreSeatGrid(seats, 1, 1)).toEqual(seats);
+    expect(completeSeatRoster(seats).map(entry => entry.name)).toEqual(['甲', '乙', '丙']);
+  });
+
+  it('keeps earlier batch metadata and does not duplicate roster on a second restoration', () => {
+    const saved = [{ name: '甲', studentNumber: '001', organization: '正处' }];
+    const current = [s('乙', { studentNumber: '002', organization: '博士' })];
+    const roster = completeSeatRoster([['甲', '乙']], saved, current);
+    expect(roster).toHaveLength(2);
+    expect(roster[0]?.studentNumber).toBe('001');
+    expect(missingFromRoster(roster, roster.map(entry => s(entry.name, entry)))).toEqual([]);
+  });
+
   it('finds students missing from the live roster', () => {
     const snapshot = toSnapshotRoster([s('张三', { studentNumber: '01' }), s('李四')]);
     const missing = missingFromRoster(snapshot, [s('李四')]);

@@ -10,6 +10,14 @@ import {
 const ctx = (label: string, classIds: string[] = [], collegeIds: string[] = []) => ({ label, classIds, collegeIds });
 
 describe('seat-history-class', () => {
+  it('keeps joint-class reports visible from every class without broadening ordinary history', () => {
+    const joint = withActiveClassContext({ crossClassSeating: true }, ctx('正处+副处+科级+博士', ['combined']));
+    for (const label of ['正处', '副处', '科级', '博士']) {
+      expect(snapshotMatchesClass(joint, ctx(label, [label]))).toBe(true);
+    }
+    expect(snapshotMatchesClass(withActiveClassContext({}, ctx('博士', ['doctoral'])), ctx('正处', ['other']))).toBe(false);
+  });
+
   it('stamps the active class onto the snapshot', () => {
     const snap = withActiveClassContext({ rows: 3 }, ctx('计算机1班', ['c1'], ['g1']));
     expect(readSnapshotClassContext(snap)).toEqual({ label: '计算机1班', classIds: ['c1'], collegeIds: ['g1'] });

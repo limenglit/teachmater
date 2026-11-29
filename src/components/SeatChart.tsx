@@ -46,9 +46,9 @@ import { saveCloudSeatHistory, fetchCloudSeatHistory, migrateLocalToCloudOnce, d
 import { showStudentDropHint, handleStudentDragLeave, clearStudentDropHint } from '@/lib/student-drop-hint';
 import { deleteSeatHistoryLocal, renameSeatHistoryLocal } from '@/lib/teamwork-local';
 import MultiClassRosterLoader from '@/components/seating/MultiClassRosterLoader';
-import { toSnapshotRoster, missingFromRoster, allowedSeatNames, type SnapshotStudent } from '@/lib/seat-roster-merge';
-import { getActiveClassContext, getActiveClassName, ACTIVE_CLASS_CHANGED_EVENT, type ActiveClassContext } from '@/lib/class-context';
-import { withActiveClassContext, filterHistoryByClass, historyClassLabel } from '@/lib/seat-history-class';
+import { missingFromRoster, completeSeatRoster, restoreSeatGrid, type SnapshotStudent } from '@/lib/seat-roster-merge';
+import { getActiveClassContext, getActiveClassName, setActiveClassContext, ACTIVE_CLASS_CHANGED_EVENT, type ActiveClassContext } from '@/lib/class-context';
+import { withActiveClassContext, filterHistoryByClass, historyClassLabel, readSnapshotClassContext } from '@/lib/seat-history-class';
 import { seatLabelFontPx } from '@/lib/seat-label-size';
 import { diffRoster, applyRosterDiffToNames, findUnseated, fillEmptySeats, describeRosterSync, type RosterRef } from '@/lib/roster-sync';
 import PendingMembersPanel from '@/components/teamwork/PendingMembersPanel';
@@ -155,6 +155,8 @@ export default function SeatChart() {
   const [pointerDraggingColAisle, setPointerDraggingColAisle] = useState<number | null>(null);
   const [pointerColDropTarget, setPointerColDropTarget] = useState<number | null>(null);
   const restoredClassroomRef = useRef(false);
+  const retainedSeatRosterRef = useRef<SnapshotStudent[]>([]);
+  const restoredCrossClassRef = useRef(false);
   // 请假池：双击座位把学生移入，座位空出且不计入签到名单
   const [leavePool, setLeavePool] = useState<{ name: string; r: number; c: number }[]>([]);
   const leavePoolRef = useRef(leavePool);
@@ -870,6 +872,16 @@ export default function SeatChart() {
   // students wait in the "未就座" list until the teacher seats them.
   const syncedRosterRef = useRef<RosterRef[]>([]);
   useEffect(() => {
+    // Retain metadata from earlier batches only while those students are seated.
+    const seatedNames = new Set(seats.flat().filter((name): name is string => !!name));
+    retainedSeatRosterRef.current = completeSeatRoster(
+      seats,
+      retainedSeatRosterRef.current.filter(student => seatedNames.has(student.name)),
+      students,
+    );
+  }, [students, seats]);
+
+  useEffect(() => {
     const prev = syncedRosterRef.current;
     const next = students.map(s => ({ id: s.id, name: s.name }));
     syncedRosterRef.current = next;
@@ -944,22 +956,15 @@ export default function SeatChart() {
   const sideIconClass = 'inline-flex items-center justify-center w-8 h-8 rounded-lg border border-primary/30 bg-primary/10 text-base leading-none shadow-xs';
   const sideMarkerIconClass = 'inline-flex items-center justify-center w-6 h-6 rounded-md border border-primary/30 bg-primary/10 text-sm leading-none';
 
-  const sanitizeClassroomSeats = (
-    rawSeats: (string | null)[][],
-    nextRows: number,
-    nextCols: number,
-    snapshotRoster?: SnapshotStudent[],
-  ) => {
-    // Cross-class scenes: names stored with the snapshot stay valid even when
-    // the workspace roster no longer contains them (they get merged back in).
-    const validStudentNames = allowedSeatNames(students, snapshotRoster);
-    return Array.from({ length: nextRows }, (_, r) =>
-      Array.from({ length: nextCols }, (_, c) => {
-        const name = rawSeats?.[r]?.[c];
-        if (!name) return null;
-        return validStudentNames.has(name) ? name : null;
-      })
-    );
+  const recoverClassroomRoster = (snapshot: ClassroomHistoryItem['snapshot']) => {
+    const roster = completeSeatRoster(snapshot.seats || [], snapshot.roster, students);
+    retainedSeatRosterRef.current = roster;
+    restoredCrossClassRef.current = snapshot.crossClassSeating === true || snapshot.seats.flat().some(name => name && !snapshot.roster?.some(s => s.name === name));
+    const missing = missingFromRoster(roster, students);
+    if (missing.length > 0) appendStudents(missing.map(m => ({ id: '', ...m })));
+    // Reset the edit baseline: loading history is not deleting roster members.
+    syncedRosterRef.current = [];
+    return roster;
   };
 
   const normalizeClassroomDimension = (value: number) => {
@@ -984,7 +989,8 @@ export default function SeatChart() {
     colAisles,
     rowAisles,
     seats,
-    roster: toSnapshotRoster(students),
+    roster: completeSeatRoster(seats, retainedSeatRosterRef.current, students),
+    crossClassSeating: crossClassSeating || restoredCrossClassRef.current || seats.flat().some(name => name && !students.some(s => s.name === name)),
     updatedAt: new Date().toISOString(),
   });
 
@@ -1015,15 +1021,12 @@ export default function SeatChart() {
       return;
     }
     const snapshot = item.snapshot;
-    const nextRows = normalizeClassroomDimension(snapshot.rows);
-    const nextCols = normalizeClassroomDimension(snapshot.cols);
-    // Bring back students (possibly from other classes/schools) that the
-    // current workspace roster no longer holds.
-    const missing = missingFromRoster(snapshot.roster, students);
-    if (missing.length > 0) {
-      appendStudents(missing.map(m => ({ id: '', ...m })));
-    }
-    const nextSeats = sanitizeClassroomSeats(snapshot.seats || [], nextRows, nextCols, snapshot.roster);
+    const roster = recoverClassroomRoster(snapshot);
+    const nextSeats = restoreSeatGrid(snapshot.seats || [], normalizeClassroomDimension(snapshot.rows), normalizeClassroomDimension(snapshot.cols));
+    const nextRows = nextSeats.length;
+    const nextCols = nextSeats[0]?.length ?? 2;
+    const classContext = readSnapshotClassContext(snapshot);
+    if (classContext) setActiveClassContext(classContext);
 
     setRows(nextRows);
     setCols(nextCols);
@@ -1054,6 +1057,7 @@ export default function SeatChart() {
       rows: nextRows,
       cols: nextCols,
       seats: nextSeats,
+      roster,
     });
     toast.success(t('seat.toolbar.restored'));
   };
@@ -1102,9 +1106,10 @@ export default function SeatChart() {
       return;
     }
 
-    const nextRows = normalizeClassroomDimension(snapshot.rows);
-    const nextCols = normalizeClassroomDimension(snapshot.cols);
-    const nextSeats = sanitizeClassroomSeats(snapshot.seats || [], nextRows, nextCols, (snapshot as any).roster);
+    recoverClassroomRoster(snapshot);
+    const nextSeats = restoreSeatGrid(snapshot.seats || [], normalizeClassroomDimension(snapshot.rows), normalizeClassroomDimension(snapshot.cols));
+    const nextRows = nextSeats.length;
+    const nextCols = nextSeats[0]?.length ?? 2;
 
     setRows(nextRows);
     setCols(nextCols);

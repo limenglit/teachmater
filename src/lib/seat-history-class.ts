@@ -14,6 +14,7 @@ export interface SnapshotClassContext {
 
 export interface ClassTaggedSnapshot {
   classContext?: SnapshotClassContext;
+  crossClassSeating?: boolean;
 }
 
 export interface ClassTaggedHistoryItem<S = unknown> {
@@ -54,6 +55,8 @@ export function withActiveClassContext<S extends object>(snapshot: S, context?: 
 
 /** Does this snapshot belong to the given class? Untagged records match anything. */
 export function snapshotMatchesClass(snapshot: unknown, context: ActiveClassContext): boolean {
+  // Joint-class events must remain accessible after loading any single class.
+  if ((snapshot as ClassTaggedSnapshot | null)?.crossClassSeating === true) return true;
   const active = { label: (context.label || '').trim(), classIds: cleanIds(context.classIds) };
   if (!active.label && active.classIds.length === 0) return true;
 

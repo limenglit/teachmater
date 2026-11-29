@@ -20,3 +20,8 @@
 # Seat PDF printing choices
 - [x] Add independent student-number sorting and printing choices to all existing seat-index PDF scenes; leave seat positions unchanged.
 - [x] Verify sorting, hidden number layout and scene number lookup (38 tests passed); import a numbered roster and download all four PDF option combinations, checking native index text and rendered pages.
+
+# Cross-class seating recovery
+- [x] Preserve every saved seat and rebuild the full roster in manual and startup restoration.
+- [x] Keep cross-class history accessible; repaired all 19 report records with 616-person rosters and combined class tags, verifying unchanged seat hashes.
+- [x] Passed 25 regression tests and signed-in 616-person cloud history restore, save/readback and startup reload; removed temporary cloud records. The event owner's records were verified through database reads, not an impersonated browser session.

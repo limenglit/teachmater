@@ -107,6 +107,7 @@ export interface ConferenceRoomHistoryItem {
 }
 
 export interface ClassroomSnapshot {
+  crossClassSeating?: boolean;
   rows: number;
   cols: number;
   mode: 'verticalS' | 'studentNo' | 'horizontalS' | 'groupCol' | 'groupRow' | 'smartCluster' | 'random' | 'exam';

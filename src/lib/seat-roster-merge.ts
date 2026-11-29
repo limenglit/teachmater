@@ -70,6 +70,42 @@ export function allowedSeatNames(
   return names;
 }
 
+/** Seat cells are authoritative on restore, even for old, incomplete rosters. */
+export function restoreSeatGrid(raw: (string | null)[][], rows: number, cols: number): (string | null)[][] {
+  const height = Math.max(rows, raw.length);
+  const width = Math.max(cols, ...raw.map(row => row?.length ?? 0));
+  return Array.from({ length: height }, (_, r) =>
+    Array.from({ length: width }, (_, c) => {
+      const name = raw[r]?.[c];
+      return typeof name === 'string' && name.trim() ? name : null;
+    }));
+}
+
+/** Keep saved identities/metadata and add name-only entries for legacy seats. */
+export function completeSeatRoster(
+  seats: (string | null)[][],
+  roster: SnapshotStudent[] = [],
+  current: Student[] = [],
+): SnapshotStudent[] {
+  const result: SnapshotStudent[] = [];
+  const keys = new Set<string>();
+  const names = new Set<string>();
+  const add = (entry: SnapshotStudent) => {
+    const name = entry.name.trim();
+    const key = studentKey(entry);
+    if (!name || keys.has(key)) return;
+    keys.add(key);
+    names.add(name);
+    result.push({ ...entry, name });
+  };
+  roster.forEach(add);
+  current.forEach(add);
+  seats.forEach(row => row?.forEach(name => {
+    if (typeof name === 'string' && name.trim() && !names.has(name.trim())) add({ name });
+  }));
+  return result;
+}
+
 export interface ClassRosterSelection {
   collegeName: string;
   className: string;
