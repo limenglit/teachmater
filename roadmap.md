@@ -34,3 +34,7 @@
 - [x] Repaired all 19 report histories: 4042 → 李鹏-电气, 4025 → 李鹏-车辆, retaining all 616 occupied seat locations.
 - [x] Reset stale check-in draft and QR selection on classroom history/startup restoration; historical attendance remains unchanged.
 - [x] Passed 38 regression tests; signed-in browser restored a 685-entry snapshot to 616 roster/seat/check-in names, created/read back a real QR session, restored again to a fresh draft and reloaded with 616 seats; removed temporary cloud history/session.
+
+# Seat record and lookup naming
+- [x] Display saved classroom names without residual class prefixes; prefer the explicit name for lookup sessions without duplicate seat labels or dates.
+- [x] Passed 15 regression tests and signed-in save/readback checks with a residual 科级 tag; student pages displayed both exact custom names and renaming generated a fresh QR session. Temporary cloud records removed; build OK.

@@ -11,17 +11,18 @@ import { buildSeatShareTitle, type SeatLookupPayload } from '@/lib/seat-lookup';
 
 interface SeatShareQRProps {
   classLabel: string;
+  recordName?: string;
   buildPayload: () => SeatLookupPayload;
   /** Changes whenever seats move, so the next open makes a fresh link. */
   signature: string;
 }
 
-export default function SeatShareQR({ classLabel, buildPayload, signature }: SeatShareQRProps) {
+export default function SeatShareQR({ classLabel, recordName = '', buildPayload, signature }: SeatShareQRProps) {
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState('');
   const [generating, setGenerating] = useState(false);
   const qrRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { setUrl(''); }, [signature]);
+  useEffect(() => { setUrl(''); }, [signature, classLabel, recordName]);
 
   const handleOpen = async (isOpen: boolean) => {
     setOpen(isOpen);
@@ -32,7 +33,7 @@ export default function SeatShareQR({ classLabel, buildPayload, signature }: Sea
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) { toast.error('请先登录后再生成二维码'); setOpen(false); return; }
-      const title = buildSeatShareTitle(classLabel, new Date().toLocaleDateString());
+      const title = buildSeatShareTitle(classLabel, new Date().toLocaleDateString(), recordName);
       const { data, error } = await supabase
         .from('teamwork_sessions')
         .insert([{ type: 'seats', title, data: payload as any, student_count: payload.entries.length, user_id: user.id }])

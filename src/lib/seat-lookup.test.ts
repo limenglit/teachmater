@@ -23,6 +23,20 @@ describe('seat lookup', () => {
   it('puts the class name in the title', () => {
     expect(buildSeatShareTitle('智能科学与技术1班', '2026/11/2')).toBe('智能科学与技术1班 · 座位表 · 2026/11/2');
   });
+
+  it('uses the saved event name instead of the residual 科级 class name', () => {
+    expect(buildSeatShareTitle('科级', '2026/11/29', '  双优工程报告会  ')).toBe('双优工程报告会');
+  });
+
+  it('preserves a complete custom seat chart name without appending another label or date', () => {
+    for (const name of ['"双优工程"报告会座位表（11月30日）', '洛阳理工学院座位图']) {
+      expect(buildSeatShareTitle('科级', '2026/11/29', name)).toBe(name);
+    }
+  });
+
+  it('uses the class fallback only when the custom name is blank', () => {
+    expect(buildSeatShareTitle('科级', '2026/11/29', '   ')).toBe('科级 · 座位表 · 2026/11/29');
+  });
 });
 
 import { buildSeatLookupGroups, findGroupByName } from './seat-lookup';

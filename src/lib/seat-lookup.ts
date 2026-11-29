@@ -50,7 +50,9 @@ export function findSeatByName(payload: Pick<SeatLookupPayload, 'entries'> | nul
 }
 
 /** Share title, e.g. "智能科学与技术1班 · 座位表 · 2026/11/2". */
-export function buildSeatShareTitle(classLabel: string, date: string): string {
+export function buildSeatShareTitle(classLabel: string, date: string, recordName = ''): string {
+  const name = recordName.trim();
+  if (name) return name;
   const label = (classLabel || '').trim();
   return `${label ? `${label} · ` : ''}座位表 · ${date}`;
 }

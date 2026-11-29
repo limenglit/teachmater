@@ -48,7 +48,7 @@ import { deleteSeatHistoryLocal, renameSeatHistoryLocal } from '@/lib/teamwork-l
 import MultiClassRosterLoader from '@/components/seating/MultiClassRosterLoader';
 import { completeSeatRoster, restoreSeatRosterStudents, restoreSeatGrid, seatedCheckinNames, type SnapshotStudent } from '@/lib/seat-roster-merge';
 import { getActiveClassContext, getActiveClassName, setActiveClassContext, ACTIVE_CLASS_CHANGED_EVENT, type ActiveClassContext } from '@/lib/class-context';
-import { withActiveClassContext, filterHistoryByClass, historyClassLabel, readSnapshotClassContext } from '@/lib/seat-history-class';
+import { withActiveClassContext, filterHistoryByClass, readSnapshotClassContext } from '@/lib/seat-history-class';
 import { seatLabelFontPx } from '@/lib/seat-label-size';
 import { diffRoster, applyRosterDiffToNames, findUnseated, fillEmptySeats, describeRosterSync, type RosterRef } from '@/lib/roster-sync';
 import PendingMembersPanel from '@/components/teamwork/PendingMembersPanel';
@@ -1630,14 +1630,11 @@ export default function SeatChart() {
                 className="h-8 min-w-0 max-w-60 px-2 rounded-md border border-input bg-background text-foreground text-sm"
               >
                 <option value="">{t('seat.toolbar.selectHistory')}</option>
-                {visibleHistoryItems.map(item => {
-                  const classLabel = historyClassLabel(item.snapshot);
-                  return (
+                {visibleHistoryItems.map(item => (
                     <option key={item.id} value={item.id}>
-                      {classLabel ? `[${classLabel}] ` : ''}{item.name}（{new Date(item.createdAt).toLocaleString()}）
+                      {item.name}（{new Date(item.createdAt).toLocaleString()}）
                     </option>
-                  );
-                })}
+                ))}
               </select>
               <Button variant="outline" onClick={restoreClassroomFromHistory} disabled={!selectedHistoryId} className="gap-2">
                 <RotateCcw className="w-4 h-4" /> {t('seat.toolbar.restoreHistory')}
@@ -1726,7 +1723,8 @@ export default function SeatChart() {
               )}
               {seats.length > 0 && (
                 <SeatShareQR
-                  classLabel={activeClassContext.label || recordName.trim()}
+                  classLabel={activeClassContext.label}
+                  recordName={recordName}
                   signature={JSON.stringify([seats, Array.from(disabledSeats), windowOnLeft, indexLabelMode, colAisles, rowAisles])}
                   buildPayload={() => {
                     const payload = buildSeatLookupPayload({
