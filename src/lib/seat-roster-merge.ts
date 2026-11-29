@@ -110,6 +110,12 @@ export function completeSeatRoster(
   return result;
 }
 
+/** Only occupied, non-excluded seats become check-in candidates. */
+export function seatedCheckinNames(seats: (string | null)[][], excluded: ReadonlySet<string> = new Set()): string[] {
+  const names = seats.flat().map(name => name?.trim() ?? '').filter(name => name && !excluded.has(name));
+  return Array.from(new Set(names));
+}
+
 /** Replace the workspace on restore while retaining IDs of matching students. */
 export function restoreSeatRosterStudents(
   seats: (string | null)[][],

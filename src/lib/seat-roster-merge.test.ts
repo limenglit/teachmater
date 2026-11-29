@@ -8,6 +8,7 @@ import {
   completeSeatRoster,
   restoreSeatGrid,
   restoreSeatRosterStudents,
+  seatedCheckinNames,
 } from './seat-roster-merge';
 import type { Student } from '@/hooks/useStudentStore';
 
@@ -48,6 +49,13 @@ describe('buildStudentsFromClasses', () => {
 });
 
 describe('snapshot roster restore', () => {
+  it('builds the check-in list from 616 seated people only, never the oversized workspace', () => {
+    const seats = [Array.from({ length: 616 }, (_, i) => `学员${i}`), [null, '']];
+    expect(seatedCheckinNames(seats)).toHaveLength(616);
+    expect(seatedCheckinNames(seats)).not.toContain('学员700');
+    expect(seatedCheckinNames(seats, new Set(['学员0']))).toHaveLength(615);
+  });
+
   it('replaces a 700-person workspace with exactly the 616 occupied seats, repeatedly', () => {
     const names = Array.from({ length: 616 }, (_, i) => `学员${i}`);
     const seats = [names];

@@ -46,7 +46,7 @@ import { saveCloudSeatHistory, fetchCloudSeatHistory, migrateLocalToCloudOnce, d
 import { showStudentDropHint, handleStudentDragLeave, clearStudentDropHint } from '@/lib/student-drop-hint';
 import { deleteSeatHistoryLocal, renameSeatHistoryLocal } from '@/lib/teamwork-local';
 import MultiClassRosterLoader from '@/components/seating/MultiClassRosterLoader';
-import { completeSeatRoster, restoreSeatRosterStudents, restoreSeatGrid, type SnapshotStudent } from '@/lib/seat-roster-merge';
+import { completeSeatRoster, restoreSeatRosterStudents, restoreSeatGrid, seatedCheckinNames, type SnapshotStudent } from '@/lib/seat-roster-merge';
 import { getActiveClassContext, getActiveClassName, setActiveClassContext, ACTIVE_CLASS_CHANGED_EVENT, type ActiveClassContext } from '@/lib/class-context';
 import { withActiveClassContext, filterHistoryByClass, historyClassLabel, readSnapshotClassContext } from '@/lib/seat-history-class';
 import { seatLabelFontPx } from '@/lib/seat-label-size';
@@ -853,18 +853,7 @@ export default function SeatChart() {
   // 签到名单：跨班级接序排座时，已就座的其他班级学生也必须纳入签到统计，
   // 否则签到码只覆盖当前左侧加载的班级名单。
   const leaveNames = useMemo(() => new Set(leavePool.map(x => x.name.trim())), [leavePool]);
-  const checkinStudentNames = useMemo(() => {
-    const names: string[] = [];
-    const seen = new Set<string>();
-    const push = (n?: string | null) => {
-      const name = (n || '').trim();
-      if (!name || seen.has(name) || leaveNames.has(name)) return;
-      seen.add(name);
-      names.push(name);
-    };
-    seats.forEach(row => row?.forEach(cell => push(cell as string | null)));
-    return names;
-  }, [seats, leaveNames]);
+  const checkinStudentNames = useMemo(() => seatedCheckinNames(seats, leaveNames), [seats, leaveNames]);
 
   // Roster edits flow into the seat chart: renames replace the name in place,
   // removed students free their seat (or leave the leave pool), and new
