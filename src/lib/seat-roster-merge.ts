@@ -81,29 +81,48 @@ export function restoreSeatGrid(raw: (string | null)[][], rows: number, cols: nu
     }));
 }
 
-/** Keep saved identities/metadata and add name-only entries for legacy seats. */
+/** One roster entry per occupied seat; metadata sources never add occupants. */
 export function completeSeatRoster(
   seats: (string | null)[][],
   roster: SnapshotStudent[] = [],
   current: Student[] = [],
 ): SnapshotStudent[] {
-  const result: SnapshotStudent[] = [];
-  const keys = new Set<string>();
-  const names = new Set<string>();
-  const add = (entry: SnapshotStudent) => {
+  const candidates = new Map<string, SnapshotStudent[]>();
+  for (const entry of [...roster, ...current]) {
     const name = entry.name.trim();
-    const key = studentKey(entry);
-    if (!name || keys.has(key)) return;
-    keys.add(key);
-    names.add(name);
-    result.push({ ...entry, name });
-  };
-  roster.forEach(add);
-  current.forEach(add);
-  seats.forEach(row => row?.forEach(name => {
-    if (typeof name === 'string' && name.trim() && !names.has(name.trim())) add({ name });
+    if (!name) continue;
+    const bucket = candidates.get(name) ?? [];
+    if (!bucket.some(candidate => studentKey(candidate) === studentKey(entry))) {
+      bucket.push({ ...entry, name });
+    }
+    candidates.set(name, bucket);
+  }
+  // Prefer numbered identities over name-only copies of the same person.
+  for (const bucket of candidates.values()) {
+    bucket.sort((a, b) => Number(Boolean(b.studentNumber?.trim())) - Number(Boolean(a.studentNumber?.trim())));
+  }
+  const result: SnapshotStudent[] = [];
+  seats.forEach(row => row?.forEach(value => {
+    const name = typeof value === 'string' ? value.trim() : '';
+    if (!name) return;
+    result.push(candidates.get(name)?.shift() ?? { name });
   }));
   return result;
+}
+
+/** Replace the workspace on restore while retaining IDs of matching students. */
+export function restoreSeatRosterStudents(
+  seats: (string | null)[][],
+  roster: SnapshotStudent[] = [],
+  current: Student[] = [],
+): Student[] {
+  const remaining = [...current];
+  return completeSeatRoster(seats, roster, current).map(entry => {
+    let index = remaining.findIndex(student => studentKey(student) === studentKey(entry));
+    if (index < 0) index = remaining.findIndex(student => student.name.trim() === entry.name && !student.studentNumber?.trim());
+    const match = index >= 0 ? remaining.splice(index, 1)[0] : undefined;
+    return { ...entry, id: match?.id ?? '' };
+  });
 }
 
 export interface ClassRosterSelection {

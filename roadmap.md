@@ -25,3 +25,8 @@
 - [x] Preserve every saved seat and rebuild the full roster in manual and startup restoration.
 - [x] Keep cross-class history accessible; repaired all 19 report records with 616-person rosters and combined class tags, verifying unchanged seat hashes.
 - [x] Passed 25 regression tests and signed-in 616-person cloud history restore, save/readback and startup reload; removed temporary cloud records. The event owner's records were verified through database reads, not an impersonated browser session.
+
+# Restore seating count consistency
+- [x] Replace rather than append the restored workspace roster; keep only occupied-seat identities and clear unrelated leave state.
+- [x] Build classroom check-in candidates and saved seat rosters only from occupied seats; preserve actual attendance records and duplicate-name warnings.
+- [ ] Verify repeated restore, save/readback and reload against an oversized workspace.

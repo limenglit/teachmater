@@ -46,7 +46,7 @@ import { saveCloudSeatHistory, fetchCloudSeatHistory, migrateLocalToCloudOnce, d
 import { showStudentDropHint, handleStudentDragLeave, clearStudentDropHint } from '@/lib/student-drop-hint';
 import { deleteSeatHistoryLocal, renameSeatHistoryLocal } from '@/lib/teamwork-local';
 import MultiClassRosterLoader from '@/components/seating/MultiClassRosterLoader';
-import { missingFromRoster, completeSeatRoster, restoreSeatGrid, type SnapshotStudent } from '@/lib/seat-roster-merge';
+import { completeSeatRoster, restoreSeatRosterStudents, restoreSeatGrid, type SnapshotStudent } from '@/lib/seat-roster-merge';
 import { getActiveClassContext, getActiveClassName, setActiveClassContext, ACTIVE_CLASS_CHANGED_EVENT, type ActiveClassContext } from '@/lib/class-context';
 import { withActiveClassContext, filterHistoryByClass, historyClassLabel, readSnapshotClassContext } from '@/lib/seat-history-class';
 import { seatLabelFontPx } from '@/lib/seat-label-size';
@@ -77,7 +77,7 @@ const ORGANIZATION_COLOR_CLASSES = [
 ];
 
 export default function SeatChart() {
-  const { students, addStudent, appendStudents } = useStudents();
+  const { students, addStudent, replaceStudents } = useStudents();
   const [rosterLoaderOpen, setRosterLoaderOpen] = useState(false);
   // 跨班级接序排座：保留已就座学生，仅为新增名单安排剩余空位
   const [crossClassSeating, setCrossClassSeating] = useState(false);
@@ -862,10 +862,9 @@ export default function SeatChart() {
       seen.add(name);
       names.push(name);
     };
-    students.forEach(s => push(s.name));
     seats.forEach(row => row?.forEach(cell => push(cell as string | null)));
     return names;
-  }, [students, seats, leaveNames]);
+  }, [seats, leaveNames]);
 
   // Roster edits flow into the seat chart: renames replace the name in place,
   // removed students free their seat (or leave the leave pool), and new
@@ -934,17 +933,12 @@ export default function SeatChart() {
       if (!name || leaveNames.has(name)) return;
       counts.set(name, (counts.get(name) || 0) + 1);
     };
-    students.forEach(s => bump(s.name));
+    seats.forEach(row => row?.forEach(cell => bump(cell)));
     const duplicates = Array.from(counts.entries()).filter(([, c]) => c > 1).map(([n]) => n);
-    const seatedOnly = new Set<string>();
-    seats.forEach(row => row?.forEach(cell => {
-      const name = (cell || '').trim();
-      if (name && !leaveNames.has(name) && !counts.has(name)) seatedOnly.add(name);
-    }));
     let total = 0;
     counts.forEach(c => { total += c; });
-    return { total: total + seatedOnly.size, duplicates };
-  }, [students, seats, leaveNames]);
+    return { total, duplicates };
+  }, [seats, leaveNames]);
   const { className: exportClassName, resolveQrCode, handleSessionCreated } = useSeatExportQr({
     seatData: seats,
     studentNames: checkinStudentNames,
@@ -960,8 +954,8 @@ export default function SeatChart() {
     const roster = completeSeatRoster(snapshot.seats || [], snapshot.roster, students);
     retainedSeatRosterRef.current = roster;
     restoredCrossClassRef.current = snapshot.crossClassSeating === true || snapshot.seats.flat().some(name => name && !snapshot.roster?.some(s => s.name === name));
-    const missing = missingFromRoster(roster, students);
-    if (missing.length > 0) appendStudents(missing.map(m => ({ id: '', ...m })));
+    replaceStudents(restoreSeatRosterStudents(snapshot.seats || [], snapshot.roster, students));
+    setLeavePool([]);
     // Reset the edit baseline: loading history is not deleting roster members.
     syncedRosterRef.current = [];
     return roster;

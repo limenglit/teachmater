@@ -7,6 +7,7 @@ import {
   toSnapshotRoster,
   completeSeatRoster,
   restoreSeatGrid,
+  restoreSeatRosterStudents,
 } from './seat-roster-merge';
 import type { Student } from '@/hooks/useStudentStore';
 
@@ -47,6 +48,31 @@ describe('buildStudentsFromClasses', () => {
 });
 
 describe('snapshot roster restore', () => {
+  it('replaces a 700-person workspace with exactly the 616 occupied seats, repeatedly', () => {
+    const names = Array.from({ length: 616 }, (_, i) => `学员${i}`);
+    const seats = [names];
+    const current = Array.from({ length: 700 }, (_, i) => s(`学员${i}`));
+    const saved = names.map((name, i) => ({ name, studentNumber: String(i + 1) }));
+    const restored = restoreSeatRosterStudents(seats, saved, current);
+    expect(restored).toHaveLength(616);
+    expect(restored.map(entry => entry.name)).toEqual(names);
+    expect(restored[0]?.id).toBe('学员0');
+    expect(restoreSeatRosterStudents(seats, saved, restored)).toEqual(restored);
+  });
+
+  it('does not retain unseated entries when saving an inflated 1100-person roster', () => {
+    const seats = [Array.from({ length: 616 }, (_, i) => `学员${i}`)];
+    const inflated = Array.from({ length: 1100 }, (_, i) => ({ name: `学员${i}` }));
+    expect(completeSeatRoster(seats, inflated)).toHaveLength(616);
+    expect(completeSeatRoster([], inflated)).toEqual([]);
+  });
+
+  it('keeps two same-name occupied seats without adding a third name-only copy', () => {
+    const saved = [{ name: '张伟', studentNumber: '001' }, { name: '张伟', studentNumber: '002' }];
+    const restored = completeSeatRoster([['张伟', '张伟']], saved, [s('张伟')]);
+    expect(restored).toEqual(saved);
+  });
+
   it('restores all 616 seats from four classes despite a doctoral-only roster', () => {
     const batches = [69, 114, 237, 196];
     const names = batches.flatMap((count, batch) => Array.from({ length: count }, (_, i) => `班${batch}学员${i}`));
