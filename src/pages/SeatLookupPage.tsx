@@ -3,7 +3,7 @@ import { useParams } from '@/lib/router-compat';
 import { supabase } from '@/integrations/supabase/client';
 import { retryRead } from '@/lib/student-route';
 import { suggestNames, normalizeLookupName } from '@/lib/team-lookup';
-import { findSeatByName, findGroupByName, type SeatLookupPayload, type SeatLookupEntry } from '@/lib/seat-lookup';
+import { findSeatByName, inLookupZone, findGroupByName, type SeatLookupPayload, type SeatLookupEntry } from '@/lib/seat-lookup';
 import { spokenSeatLabel } from '@/lib/seat-speech';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -207,7 +207,7 @@ export default function SeatLookupPage() {
               {payload.cells.flatMap((row, r) => row.map((n, c) => {
                 const isMine = !!mySeat && mySeat.r === r && mySeat.c === c;
                 const isClosed = closed.has(`${r}-${c}`);
-                const inZone = payload.zones?.some(z => r >= z.rowStart && r <= z.rowEnd && c >= z.colStart && c <= z.colEnd);
+                const inZone = payload.zones?.some(z => inLookupZone(z, r, c));
                 return (
                   <div key={`${r}-${c}`} ref={isMine ? mineRef : undefined}
                     className={`aspect-square min-w-0 max-h-9 overflow-hidden rounded-sm leading-none flex items-center justify-center whitespace-nowrap border ${

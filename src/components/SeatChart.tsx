@@ -53,7 +53,7 @@ import { seatLabelFontPx } from '@/lib/seat-label-size';
 import { diffRoster, applyRosterDiffToNames, findUnseated, fillEmptySeats, describeRosterSync, type RosterRef } from '@/lib/roster-sync';
 import PendingMembersPanel from '@/components/teamwork/PendingMembersPanel';
 import SeatZonePanel from '@/components/seating/SeatZonePanel';
-import { arrangeSeatZones, withSeatIndexZones, zoneAt, type SeatZone } from '@/lib/seat-zones';
+import { arrangeSeatZones, withSeatIndexZones, zoneAt, zoneCells, type SeatZone } from '@/lib/seat-zones';
 
 type SceneType = 'classroom' | 'smartClassroom' | 'conference' | 'concertHall' | 'banquet' | 'computerLab' | 'artStudio' | 'customLayout';
 type SeatMode = 'verticalS' | 'studentNo' | 'horizontalS' | 'groupCol' | 'groupRow' | 'smartCluster' | 'random' | 'exam';
@@ -854,7 +854,7 @@ export default function SeatChart() {
     setSeatScale(Math.max(0.3, Math.min(2, Number(next.toFixed(3)))));
   }, [seatScale]);
   useZoomGestures({ setScale: setSeatScale, targetRef: seatScrollRef });
-  const exportSceneConfig = { rows, cols, windowOnLeft, colAisles, rowAisles, entryDoorMode, frontDoorPosition, backDoorPosition, disabledSeats: Array.from(disabledSeats), zones: zones.map(({ name, className, rowStart, rowEnd, colStart, colEnd }) => ({ name, className, rowStart, rowEnd, colStart, colEnd })) };
+  const exportSceneConfig = { rows, cols, windowOnLeft, colAisles, rowAisles, entryDoorMode, frontDoorPosition, backDoorPosition, disabledSeats: Array.from(disabledSeats), zones: zones.map(({ name, className, rowStart, rowEnd, colStart, colEnd, added, removed }) => ({ name, className, rowStart, rowEnd, colStart, colEnd, added, removed })) };
   const seatReadiness = useMemo(() => evaluateSeatCheckinReadiness(seats), [seats]);
   // 签到名单：跨班级接序排座时，已就座的其他班级学生也必须纳入签到统计，
   // 否则签到码只覆盖当前左侧加载的班级名单。
@@ -1325,6 +1325,18 @@ export default function SeatChart() {
 
     zones.forEach((zone, index) => {
       if (zone.rowStart < 0 || zone.colStart < 0 || zone.rowEnd >= rows || zone.colEnd >= cols) return;
+      if (zone.added?.length || zone.removed?.length) {
+        // Irregular zone after Ctrl/⌘-click adjustments: outline each seat instead of one rectangle.
+        zoneCells(zone, new Set()).forEach(({ r, c }, i) => {
+          if (r >= rows || c >= cols) return;
+          const vr = getVisualRow(r, rowAisles) + seatAreaStartRow;
+          const gc = toGridCol(realToVisualCol(c));
+          elements.push(<div key={`zone-cell-${zone.id}-${r}-${c}`} aria-hidden="true" className="pointer-events-none z-10 border-2 border-dashed border-primary rounded-md relative" style={{ gridRow: `${vr} / ${vr + 1}`, gridColumn: `${gc} / ${gc + 1}` }}>
+            {i === 0 && <span className="absolute top-0 left-0 bg-background text-primary text-[9px] leading-none px-0.5">{index + 1}</span>}
+          </div>);
+        });
+        return;
+      }
       const firstRow = getVisualRow(zone.rowStart, rowAisles) + seatAreaStartRow;
       const lastRow = getVisualRow(zone.rowEnd, rowAisles) + seatAreaStartRow;
       elements.push(<div key={`zone-outline-${zone.id}`} aria-hidden="true" className="pointer-events-none z-10 border-2 border-dashed border-primary rounded-md relative"
@@ -1841,7 +1853,7 @@ export default function SeatChart() {
 
             {/* 6. 座位可视化与主内容区 */}
             <div ref={printRef}>
-              {zones.length > 0 && <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-foreground" data-zone-legend>{zones.map((z, i) => <span key={z.id}>{i + 1}. {z.name} · {z.className}（第{z.rowStart + 1}–{z.rowEnd + 1}行，第{Math.min(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}–{Math.max(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}列）</span>)}</div>}
+              {zones.length > 0 && <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-foreground" data-zone-legend>{zones.map((z, i) => <span key={z.id}>{i + 1}. {z.name} · {z.className}（第{z.rowStart + 1}–{z.rowEnd + 1}行，第{Math.min(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}–{Math.max(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}列{z.added?.length ? ` +${z.added.length}座` : ''}{z.removed?.length ? ` −${z.removed.length}座` : ''}）</span>)}</div>}
               <div className="mb-4 flex items-center justify-center gap-3">
                 <div className="cursor-default select-none" title={windowOnLeft ? t('seat.window') : t('seat.door')}>
                   {windowOnLeft ? <span className={sideIconClass}>🪟</span> : <span className={sideIconClass}>🚪</span>}

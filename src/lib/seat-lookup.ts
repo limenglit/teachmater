@@ -2,7 +2,13 @@
 import { normalizeLookupName } from './team-lookup';
 
 export interface SeatLookupEntry { name: string; label: string; r: number; c: number }
-export interface SeatLookupZone { name: string; className: string; rowStart: number; rowEnd: number; colStart: number; colEnd: number }
+export interface SeatLookupZone { name: string; className: string; rowStart: number; rowEnd: number; colStart: number; colEnd: number; added?: string[]; removed?: string[] }
+export const inLookupZone = (z: SeatLookupZone, r: number, c: number) => {
+  const key = `${r}-${c}`;
+  if (z.removed?.includes(key)) return false;
+  if (z.added?.includes(key)) return true;
+  return r >= z.rowStart && r <= z.rowEnd && c >= z.colStart && c <= z.colEnd;
+};
 export interface SeatLookupPayload {
   zones?: SeatLookupZone[];
   kind: 'seats';
@@ -39,12 +45,12 @@ export function buildSeatLookupPayload(opts: {
   const cells = opts.seats.map((row, r) => Array.from({ length: cols }, (_, c) => {
     const name = row?.[c];
     if (!name || closedSet.has(`${r}-${c}`)) return '';
-    const zone = opts.zones?.find(z => r >= z.rowStart && r <= z.rowEnd && c >= z.colStart && c <= z.colEnd);
+    const zone = opts.zones?.find(z => inLookupZone(z, r, c));
     const seatLabel = labelByName.get(name) || `第${r + 1}行第${c + 1}列`;
     entries.push({ name, r, c, label: zone ? `${zone.name} · ${seatLabel}` : seatLabel });
     return name;
   }));
-  return { kind: 'seats', rows, cols, doorOnRight: opts.doorOnRight, colAisles: opts.colAisles || [], rowAisles: opts.rowAisles || [], cells, closed, entries, ...(opts.zones?.length ? { zones: opts.zones.map(({ name, className, rowStart, rowEnd, colStart, colEnd }) => ({ name, className, rowStart, rowEnd, colStart, colEnd })) } : {}) };
+  return { kind: 'seats', rows, cols, doorOnRight: opts.doorOnRight, colAisles: opts.colAisles || [], rowAisles: opts.rowAisles || [], cells, closed, entries, ...(opts.zones?.length ? { zones: opts.zones.map(({ name, className, rowStart, rowEnd, colStart, colEnd, added, removed }) => ({ name, className, rowStart, rowEnd, colStart, colEnd, ...(added?.length ? { added } : {}), ...(removed?.length ? { removed } : {}) })) } : {}) };
 }
 
 /** The seat for a typed/picked name, ignoring stray spaces. */

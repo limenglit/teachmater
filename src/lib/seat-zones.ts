@@ -15,26 +15,44 @@ export interface SeatZone {
   order: ZoneOrder;
   /** Captured on binding; history never depends on the current class library. */
   students: Student[];
+  /** Ctrl/⌘-click adjustments: physical "r-c" keys added outside / removed inside the rectangle. */
+  added?: string[];
+  removed?: string[];
 }
-export const zoneContains = (zone: SeatZone, r: number, c: number) =>
-  r >= zone.rowStart && r <= zone.rowEnd && c >= zone.colStart && c <= zone.colEnd;
+const parseKey = (k: string) => { const [r, c] = k.split('-').map(Number); return { r: r ?? NaN, c: c ?? NaN }; };
+export const zoneContains = (zone: SeatZone, r: number, c: number) => {
+  const key = `${r}-${c}`;
+  if (zone.removed?.includes(key)) return false;
+  if (zone.added?.includes(key)) return true;
+  return r >= zone.rowStart && r <= zone.rowEnd && c >= zone.colStart && c <= zone.colEnd;
+};
+/** Bounding box of the rectangle plus every added seat. */
+export function zoneExtent(zone: SeatZone) {
+  const extra = (zone.added || []).map(parseKey).filter(p => Number.isInteger(p.r) && Number.isInteger(p.c));
+  return {
+    rowStart: Math.min(zone.rowStart, ...extra.map(p => p.r)), rowEnd: Math.max(zone.rowEnd, ...extra.map(p => p.r)),
+    colStart: Math.min(zone.colStart, ...extra.map(p => p.c)), colEnd: Math.max(zone.colEnd, ...extra.map(p => p.c)),
+  };
+}
 export const zoneAt = (zones: SeatZone[], r: number, c: number) => zones.find(z => zoneContains(z, r, c));
 
 export function zoneCells(zone: SeatZone, closed: ReadonlySet<string>, doorOnRight = false): { r: number; c: number }[] {
   if (![zone.rowStart, zone.rowEnd, zone.colStart, zone.colEnd].every(Number.isInteger) || zone.rowEnd < zone.rowStart || zone.colEnd < zone.colStart) return [];
-  const columns = Array.from({ length: Math.max(0, zone.colEnd - zone.colStart + 1) }, (_, i) => zone.colStart + i);
+  const ext = zoneExtent(zone);
+  const ok = (r: number, c: number) => !closed.has(`${r}-${c}`) && zoneContains(zone, r, c);
+  const columns = Array.from({ length: Math.max(0, ext.colEnd - ext.colStart + 1) }, (_, i) => ext.colStart + i);
   if (doorOnRight) columns.reverse();
   const cells: { r: number; c: number }[] = [];
   if (zone.order === 'verticalS') {
     columns.forEach((c, i) => {
-      const rr = Array.from({ length: zone.rowEnd - zone.rowStart + 1 }, (_, j) => zone.rowStart + j);
+      const rr = Array.from({ length: ext.rowEnd - ext.rowStart + 1 }, (_, j) => ext.rowStart + j);
       if (i % 2) rr.reverse();
-      rr.forEach(r => { if (!closed.has(`${r}-${c}`)) cells.push({ r, c }); });
+      rr.forEach(r => { if (ok(r, c)) cells.push({ r, c }); });
     });
   } else {
-    for (let r = zone.rowStart; r <= zone.rowEnd; r++) {
-      const cc = zone.order === 'horizontalS' && (r - zone.rowStart) % 2 ? [...columns].reverse() : columns;
-      cc.forEach(c => { if (!closed.has(`${r}-${c}`)) cells.push({ r, c }); });
+    for (let r = ext.rowStart; r <= ext.rowEnd; r++) {
+      const cc = zone.order === 'horizontalS' && (r - ext.rowStart) % 2 ? [...columns].reverse() : columns;
+      cc.forEach(c => { if (ok(r, c)) cells.push({ r, c }); });
     }
   }
   return cells;
@@ -49,7 +67,10 @@ export function validateZones(zones: SeatZone[], rows: number, cols: number, clo
     if (![z.rowStart, z.rowEnd, z.colStart, z.colEnd].every(Number.isInteger) || z.rowStart < 0 || z.colStart < 0 || z.rowEnd >= rows || z.colEnd >= cols || z.rowEnd < z.rowStart || z.colEnd < z.colStart) {
       errors.push(`${z.name}超出会场范围或起止位置错误`); continue;
     }
-    for (let r = z.rowStart; r <= z.rowEnd; r++) for (let c = z.colStart; c <= z.colEnd; c++) {
+    const ext = zoneExtent(z);
+    if (ext.rowStart < 0 || ext.colStart < 0 || ext.rowEnd >= rows || ext.colEnd >= cols) { errors.push(`${z.name}增选的座位超出会场范围`); continue; }
+    for (let r = ext.rowStart; r <= ext.rowEnd; r++) for (let c = ext.colStart; c <= ext.colEnd; c++) {
+      if (!zoneContains(z, r, c)) continue;
       const key = `${r}-${c}`;
       if (used.has(key)) errors.push(`${z.name}与其他区域重叠`);
       used.add(key);

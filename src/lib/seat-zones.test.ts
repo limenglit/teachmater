@@ -72,3 +72,27 @@ describe('venue class zones', () => {
     }
   });
 });
+describe('Ctrl-click zone adjustments', () => {
+  it('added seats outside the rectangle receive students, removed seats inside do not', () => {
+    const z = { ...zone('甲', 0, 0, 22), colEnd: 21, added: ['1-0'], removed: ['0-5'] };
+    const result = run([z]);
+    expect(result.errors).toEqual([]);
+    expect(result.seats[1]?.[0]).toBeTruthy();
+    expect(result.seats[0]?.[5]).toBeNull();
+    expect(result.seats.flat().filter(Boolean)).toHaveLength(22);
+  });
+  it('capacity counts the adjustments', () => {
+    const z = { ...zone('甲', 0, 0, 22), removed: ['0-1'] };
+    expect(validateZones([z], 30, 22, new Set()).some(e => e.includes('缺1座'))).toBe(true);
+  });
+  it('an added seat inside another zone is reported as overlap', () => {
+    const a = { ...zone('甲', 0, 0, 1), added: ['1-0'] };
+    const b = zone('乙', 1, 1, 1);
+    expect(validateZones([a, b], 30, 22, new Set()).some(e => e.includes('重叠'))).toBe(true);
+  });
+  it('a removed seat frees space for a neighbouring zone', () => {
+    const a = { ...zone('甲', 0, 1, 1), removed: ['1-0'] };
+    const b = { ...zone('乙', 2, 2, 1), added: ['1-0'] };
+    expect(validateZones([a, b], 30, 22, new Set())).toEqual([]);
+  });
+});

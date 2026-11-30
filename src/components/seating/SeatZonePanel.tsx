@@ -6,7 +6,7 @@ import { fetchClassLibrary } from '@/lib/class-library-fetch';
 import { useAuth } from '@/contexts/AuthContext';
 import type { Student } from '@/hooks/useStudentStore';
 import { buildStudentsFromClasses } from '@/lib/seat-roster-merge';
-import { zoneAt, zoneCells, validateZones, type SeatZone, type ZoneOrder } from '@/lib/seat-zones';
+import { zoneAt, zoneCells, zoneContains, validateZones, type SeatZone, type ZoneOrder } from '@/lib/seat-zones';
 import { toast } from 'sonner';
 
 interface ZoneClass { id: string; name: string; collegeName: string; students: Student[] }
@@ -33,6 +33,8 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
   const [order, setOrder] = useState<ZoneOrder>('horizontal');
   const [bounds, setBounds] = useState({ r1: 1, r2: Math.min(3, rows), c1: 1, c2: cols });
   const [selecting, setSelecting] = useState(false);
+  const [added, setAdded] = useState<string[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
   const startRef = useRef<{ r: number; c: number } | null>(null);
   const reload = async () => {
     if (!user) { setLoadError('登录后可绑定我的班级库'); return; }
@@ -60,10 +62,18 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
     colEnd: doorOnRight ? cols - bounds.c1 : bounds.c2 - 1,
     classId, className: selectedClass?.name || previous?.className || '', order,
     students: previous && !bindingChanged ? previous.students : selectedClass?.students || [],
+    ...(added.length ? { added } : {}), ...(removed.length ? { removed } : {}),
+  };
+  /** Ctrl/⌘-click: toggle one seat in or out of the draft zone. */
+  const toggleCell = (r: number, c: number) => {
+    const key = `${r}-${c}`;
+    const inRect = r >= draft.rowStart && r <= draft.rowEnd && c >= draft.colStart && c <= draft.colEnd;
+    if (inRect) setRemoved(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]);
+    else setAdded(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]);
   };
   const capacity = zoneCells(draft, disabled).length;
   const errors = validateZones(zones, rows, cols, disabled);
-  const reset = () => { setEditing(''); setName(''); setClassId(''); setSelecting(false); setBindingChanged(false); };
+  const reset = () => { setEditing(''); setName(''); setClassId(''); setSelecting(false); setBindingChanged(false); setAdded([]); setRemoved([]); };
   const save = () => {
     // Keep explicitly disambiguated names/metadata already present in this plan.
     const members = draft.students.map(s => {
@@ -79,13 +89,14 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
     onChange(next); reset();
   };
   const edit = (z: SeatZone) => {
-    setEditing(z.id); setName(z.name); setClassId(z.classId); setOrder(z.order); setBindingChanged(false);
+    setEditing(z.id); setName(z.name); setClassId(z.classId); setOrder(z.order); setBindingChanged(false); setAdded(z.added || []); setRemoved(z.removed || []);
     const cc = [displayCol(z.colStart), displayCol(z.colEnd)];
     setBounds({ r1: z.rowStart + 1, r2: z.rowEnd + 1, c1: Math.min(...cc), c2: Math.max(...cc) });
   };
   const setSelection = (r: number, c: number) => {
     const start = startRef.current;
     if (!start) return;
+    setAdded([]); setRemoved([]);
     setBounds({ r1: Math.min(start.r, r) + 1, r2: Math.max(start.r, r) + 1,
       c1: Math.min(displayCol(start.c), displayCol(c)), c2: Math.max(displayCol(start.c), displayCol(c)) });
   };
@@ -114,11 +125,13 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
       </div>
       {selecting && <div className="space-y-2">
         <div className="flex justify-between text-xs text-muted-foreground"><span>讲台侧 · 第1行</span><span>第1列在{doorOnRight ? '右' : '左'}侧</span></div>
+        <p className="text-xs text-muted-foreground">拖动框选矩形区域；按住 Ctrl（Mac 按 ⌘）单击座位可增选或移除单个座位{added.length || removed.length ? `（已增选${added.length}座、移除${removed.length}座）` : ''}</p>
         <div className="grid gap-0.5 touch-none select-none" role="grid" aria-label="区域框选座位图" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
           onPointerDown={e => {
             const target = (e.target as HTMLElement).closest<HTMLElement>('[data-zone-cell]');
             if (!target) return;
             const r = Number(target.dataset['r']); const c = Number(target.dataset['c']);
+            if (e.ctrlKey || e.metaKey) { toggleCell(r, c); e.preventDefault(); return; }
             startRef.current = { r, c }; setSelection(r, c);
             e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault();
           }}
@@ -129,7 +142,7 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
           }} onPointerUp={() => { startRef.current = null; }} onPointerCancel={() => { startRef.current = null; }}>
           {Array.from({ length: rows * cols }, (_, i) => {
             const r = Math.floor(i / cols); const c = i % cols; const zone = zoneAt(zones, r, c);
-            const picked = r >= draft.rowStart && r <= draft.rowEnd && c >= draft.colStart && c <= draft.colEnd;
+            const picked = zoneContains(draft, r, c);
             return <div key={i} data-zone-cell data-r={r} data-c={c} title={`第${r + 1}行第${displayCol(c)}列${zone ? ` · ${zone.name}` : ''}`} className={`min-w-0 h-5 border rounded-sm ${disabled.has(`${r}-${c}`) ? 'bg-destructive/10 border-destructive/30' : picked ? 'bg-primary/20 border-primary' : zone ? 'bg-accent border-primary/30' : 'bg-muted border-border'}`} />;
           })}
         </div>
@@ -138,7 +151,7 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
         {zones.map(z => {
           const available = zoneCells(z, disabled).length;
           return <div key={z.id} className="flex flex-wrap gap-2 items-center py-3">
-            <div className="min-w-0 flex-1"><div className="font-medium break-all">{z.name} · {z.className}</div><div className="text-xs text-muted-foreground">第{z.rowStart + 1}–{z.rowEnd + 1}行 · 第{Math.min(displayCol(z.colStart), displayCol(z.colEnd))}–{Math.max(displayCol(z.colStart), displayCol(z.colEnd))}列 · {orders.find(o => o.value === z.order)?.label}</div></div>
+            <div className="min-w-0 flex-1"><div className="font-medium break-all">{z.name} · {z.className}</div><div className="text-xs text-muted-foreground">第{z.rowStart + 1}–{z.rowEnd + 1}行 · 第{Math.min(displayCol(z.colStart), displayCol(z.colEnd))}–{Math.max(displayCol(z.colStart), displayCol(z.colEnd))}列{z.added?.length ? ` · 增选${z.added.length}座` : ''}{z.removed?.length ? ` · 移除${z.removed.length}座` : ''} · {orders.find(o => o.value === z.order)?.label}</div></div>
             <span className={`text-sm ${z.students.length > available ? 'text-destructive' : 'text-muted-foreground'}`}>{z.students.length}人 / {available}座</span>
             <Button size="icon" variant="ghost" title={`编辑${z.name}`} aria-label={`编辑${z.name}`} onClick={() => edit(z)}><Pencil /></Button>
             <Button size="icon" variant="ghost" title={`删除${z.name}`} aria-label={`删除${z.name}`} onClick={() => { onChange(zones.filter(v => v.id !== z.id)); if (editing === z.id) reset(); }}><Trash2 /></Button>
