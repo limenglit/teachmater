@@ -52,6 +52,8 @@ import { withActiveClassContext, filterHistoryByClass, readSnapshotClassContext 
 import { seatLabelFontPx } from '@/lib/seat-label-size';
 import { diffRoster, applyRosterDiffToNames, findUnseated, fillEmptySeats, describeRosterSync, type RosterRef } from '@/lib/roster-sync';
 import PendingMembersPanel from '@/components/teamwork/PendingMembersPanel';
+import SeatZonePanel from '@/components/seating/SeatZonePanel';
+import { arrangeSeatZones, withSeatIndexZones, zoneAt, type SeatZone } from '@/lib/seat-zones';
 
 type SceneType = 'classroom' | 'smartClassroom' | 'conference' | 'concertHall' | 'banquet' | 'computerLab' | 'artStudio' | 'customLayout';
 type SeatMode = 'verticalS' | 'studentNo' | 'horizontalS' | 'groupCol' | 'groupRow' | 'smartCluster' | 'random' | 'exam';
@@ -114,6 +116,9 @@ export default function SeatChart() {
   const [rows, setRows] = useState(10);
   const [cols, setCols] = useState(8);
   const [seats, setSeats] = useState<(string | null)[][]>([]);
+  const [zones, setZones] = useState<SeatZone[]>([]);
+  const [zonesOpen, setZonesOpen] = useState(false);
+  const [exportZoneId, setExportZoneId] = useState('');
   const [recordName, setRecordName] = useState('');
   const [indexLabelMode, setIndexLabelMode] = useState<ClassroomIndexLabelMode>(() => {
     try { return normalizeClassroomIndexLabelMode(localStorage.getItem(INDEX_LABEL_MODE_KEY)); } catch { return 'rowcol'; }
@@ -849,7 +854,7 @@ export default function SeatChart() {
     setSeatScale(Math.max(0.3, Math.min(2, Number(next.toFixed(3)))));
   }, [seatScale]);
   useZoomGestures({ setScale: setSeatScale, targetRef: seatScrollRef });
-  const exportSceneConfig = { rows, cols, windowOnLeft, colAisles, rowAisles, entryDoorMode, frontDoorPosition, backDoorPosition, disabledSeats: Array.from(disabledSeats) };
+  const exportSceneConfig = { rows, cols, windowOnLeft, colAisles, rowAisles, entryDoorMode, frontDoorPosition, backDoorPosition, disabledSeats: Array.from(disabledSeats), zones: zones.map(({ name, className, rowStart, rowEnd, colStart, colEnd }) => ({ name, className, rowStart, rowEnd, colStart, colEnd })) };
   const seatReadiness = useMemo(() => evaluateSeatCheckinReadiness(seats), [seats]);
   // 签到名单：跨班级接序排座时，已就座的其他班级学生也必须纳入签到统计，
   // 否则签到码只覆盖当前左侧加载的班级名单。
@@ -941,6 +946,8 @@ export default function SeatChart() {
   const sideMarkerIconClass = 'inline-flex items-center justify-center w-6 h-6 rounded-md border border-primary/30 bg-primary/10 text-sm leading-none';
 
   const recoverClassroomRoster = (snapshot: ClassroomHistoryItem['snapshot']) => {
+    setZones(snapshot.zones || []);
+    setExportZoneId('');
     const roster = completeSeatRoster(snapshot.seats || [], snapshot.roster, students);
     retainedSeatRosterRef.current = roster;
     restoredCrossClassRef.current = snapshot.crossClassSeating === true || snapshot.seats.flat().some(name => name && !snapshot.roster?.some(s => s.name === name));
@@ -961,6 +968,7 @@ export default function SeatChart() {
   };
 
   const buildClassroomSnapshot = () => ({
+    zones,
     rows,
     cols,
     mode,
@@ -977,7 +985,7 @@ export default function SeatChart() {
     rowAisles,
     seats,
     roster: completeSeatRoster(seats, retainedSeatRosterRef.current, students),
-    crossClassSeating: crossClassSeating || restoredCrossClassRef.current || seats.flat().some(name => name && !students.some(s => s.name === name)),
+    crossClassSeating: zones.length > 1 || crossClassSeating || restoredCrossClassRef.current || seats.flat().some(name => name && !students.some(s => s.name === name)),
     updatedAt: new Date().toISOString(),
   });
 
@@ -1125,7 +1133,32 @@ export default function SeatChart() {
   useEffect(() => {
     if (!restoredClassroomRef.current) return;
     saveClassroomSnapshot(buildClassroomSnapshot());
-  }, [rows, cols, mode, groupCount, groupSource, smartClusterStrategy, disabledSeats, lockedSeats, examSkipRow, examSkipCol, startFrom, windowOnLeft, colAisles, rowAisles, seats]);
+  }, [rows, cols, mode, groupCount, groupSource, smartClusterStrategy, disabledSeats, lockedSeats, examSkipRow, examSkipCol, startFrom, windowOnLeft, colAisles, rowAisles, seats, zones]);
+
+  const applyZoneSeating = () => {
+    const result = arrangeSeatZones({ zones, rows, cols, seats, closed: disabledSeats, locked: lockedSeats, doorOnRight: windowOnLeft });
+    if (result.errors.length) { toast.error(result.errors.join('；')); return; }
+    if (seats.flat().some(Boolean) && !window.confirm('按区域重新安排绑定班级；区域内未锁定座位将重排，区域外其他人员和锁位保留。确定继续？')) return;
+    pushHistory();
+    const members = zones.flatMap(z => z.students);
+    const roster = completeSeatRoster(result.seats, members, students);
+    retainedSeatRosterRef.current = roster;
+    syncedRosterRef.current = [];
+    replaceStudents(restoreSeatRosterStudents(result.seats, roster, students));
+    setSeats(result.seats);
+    setLeavePool([]);
+    setCrossClassSeating(true);
+    setRestoredSeatVersion(v => v + 1);
+    resetCheckinQr();
+    toast.success(`分区排座完成：${result.seats.flat().filter(Boolean).length}人已就座`);
+  };
+
+  const classroomIndex = () => {
+    const numbers = new Map([...retainedSeatRosterRef.current, ...students].map(s => [s.name, s.studentNumber]));
+    const entries = buildClassroomSeatIndex(seats, disabledSeats, windowOnLeft, numbers, indexLabelMode);
+    const selectedZone = zones.find(z => z.id === exportZoneId);
+    return withSeatIndexZones(selectedZone ? entries.filter(e => zoneAt([selectedZone], e.row - 1, windowOnLeft ? cols - e.col : e.col - 1)) : entries, zones, windowOnLeft, cols);
+  };
 
   // Keyboard shortcuts: Ctrl/Cmd+Z = undo, Ctrl/Cmd+Shift+Z or Ctrl+Y = redo.
   useEffect(() => {
@@ -1179,11 +1212,13 @@ export default function SeatChart() {
         const isOver = dropTarget?.r === ri && dropTarget?.c === ci;
         const isDisabled = disabledSeats.has(seatKey(ri, ci));
         const isLocked = lockedSeats.has(seatKey(ri, ci));
+        const seatZone = zoneAt(zones, ri, ci);
 
         elements.push(
           <div key={`seat-${ri}-${ci}`} draggable={!!name && !isDisabled && !isLocked}
             data-seat={`${ri}-${ci}`}
             data-seat-name={name || undefined}
+            data-seat-zone={seatZone?.name}
             data-seat-locked={isLocked ? 'true' : undefined}
             data-disabled-seat={isDisabled ? 'true' : undefined}
             onDragStart={() => handleDragStart(ri, ci)}
@@ -1287,6 +1322,16 @@ export default function SeatChart() {
     }
 
     const totalVisualRows = rows + rowAisles.length + 1;
+
+    zones.forEach((zone, index) => {
+      if (zone.rowStart < 0 || zone.colStart < 0 || zone.rowEnd >= rows || zone.colEnd >= cols) return;
+      const firstRow = getVisualRow(zone.rowStart, rowAisles) + seatAreaStartRow;
+      const lastRow = getVisualRow(zone.rowEnd, rowAisles) + seatAreaStartRow;
+      elements.push(<div key={`zone-outline-${zone.id}`} aria-hidden="true" className="pointer-events-none z-10 border-2 border-dashed border-primary rounded-md relative"
+        style={{ gridRow: `${firstRow} / ${lastRow + 1}`, gridColumn: `${toGridCol(realToVisualCol(zone.colStart))} / ${toGridCol(realToVisualCol(zone.colEnd)) + 1}` }}>
+        <span className="absolute top-0 left-0 bg-background text-primary text-[9px] leading-none px-0.5">{index + 1}</span>
+      </div>);
+    });
 
     return (
       <div className="inline-grid gap-1.5 relative shrink-0"
@@ -1621,6 +1666,7 @@ export default function SeatChart() {
               <Button variant="outline" onClick={() => setRosterLoaderOpen(true)} className="gap-2">
                 <Users className="w-4 h-4" /> {t('seat.roster.title')}
               </Button>
+              <Button variant={zonesOpen ? 'secondary' : 'outline'} aria-expanded={zonesOpen} onClick={() => setZonesOpen(v => !v)} className="gap-2"><LayoutGrid className="w-4 h-4" />会场分区{zones.length ? `（${zones.length}）` : ''}</Button>
               <Button variant="outline" onClick={saveClassroomToHistory} className="gap-2" disabled={seats.length === 0}>
                 <Save className="w-4 h-4" /> {t('seat.toolbar.saveHistory')}
               </Button>
@@ -1716,20 +1762,21 @@ export default function SeatChart() {
                   titleValue={recordName}
                   onTitleChange={setRecordName}
                   hideTitleInput
-                  getSeatIndex={() => buildClassroomSeatIndex(seats, disabledSeats, windowOnLeft,
-                    new Map(students.map(s => [s.name, s.studentNumber])), indexLabelMode)}
-                  seatIndexNote={CLASSROOM_INDEX_NOTES[indexLabelMode]}
+                  getSeatIndex={classroomIndex}
+                  seatIndexNote={`${CLASSROOM_INDEX_NOTES[indexLabelMode]}${exportZoneId ? ` · ${zones.find(z => z.id === exportZoneId)?.name || '全场'}` : ''}`}
                 />
               )}
+              {zones.length > 0 && <label className="flex items-center gap-2 text-sm">打印名单范围<select aria-label="打印名单范围" className="h-8 max-w-48 min-w-0 border border-input bg-background rounded-md px-2" value={exportZoneId} onChange={e => setExportZoneId(e.target.value)}><option value="">全场总索引</option>{zones.map(z => <option key={z.id} value={z.id}>{z.name} · {z.className}</option>)}</select></label>}
               {seats.length > 0 && (
                 <SeatShareQR
                   classLabel={activeClassContext.label}
                   recordName={recordName}
-                  signature={JSON.stringify([seats, Array.from(disabledSeats), windowOnLeft, indexLabelMode, colAisles, rowAisles])}
+                  signature={JSON.stringify([seats, Array.from(disabledSeats), windowOnLeft, indexLabelMode, colAisles, rowAisles, zones])}
                   buildPayload={() => {
                     const payload = buildSeatLookupPayload({
                       seats, disabledSeats, doorOnRight: windowOnLeft, colAisles, rowAisles,
                       labels: buildClassroomSeatIndex(seats, disabledSeats, windowOnLeft, undefined, indexLabelMode),
+                      zones,
                     });
                     const seated = payload.entries.map(e => e.name);
                     let groups = buildSeatLookupGroups(loadLastGroups().map(g => ({ name: g.name, members: g.members.map(m => ({ name: m.name, leader: m.isLeader })) })), seated);
@@ -1752,6 +1799,8 @@ export default function SeatChart() {
                 </Button>
               )}
             </div>
+
+            {zonesOpen && <SeatZonePanel rows={rows} cols={cols} doorOnRight={windowOnLeft} disabled={disabledSeats} zones={zones} students={students} onChange={setZones} onArrange={applyZoneSeating} />}
 
             {seats.length > 0 && (
               <div className="mb-3 rounded-md border border-border/60 bg-muted/10 px-2 py-2">
@@ -1792,6 +1841,7 @@ export default function SeatChart() {
 
             {/* 6. 座位可视化与主内容区 */}
             <div ref={printRef}>
+              {zones.length > 0 && <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-foreground" data-zone-legend>{zones.map((z, i) => <span key={z.id}>{i + 1}. {z.name} · {z.className}（第{z.rowStart + 1}–{z.rowEnd + 1}行，第{Math.min(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}–{Math.max(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}列）</span>)}</div>}
               <div className="mb-4 flex items-center justify-center gap-3">
                 <div className="cursor-default select-none" title={windowOnLeft ? t('seat.window') : t('seat.door')}>
                   {windowOnLeft ? <span className={sideIconClass}>🪟</span> : <span className={sideIconClass}>🚪</span>}

@@ -1,4 +1,5 @@
 import type { SnapshotStudent } from '@/lib/seat-roster-merge';
+import type { SeatZone } from '@/lib/seat-zones';
 export interface PersistedGroupMember {
   id: string;
   name: string;
@@ -107,6 +108,7 @@ export interface ConferenceRoomHistoryItem {
 }
 
 export interface ClassroomSnapshot {
+  zones?: SeatZone[];
   crossClassSeating?: boolean;
   rows: number;
   cols: number;

@@ -38,3 +38,8 @@
 # Seat record and lookup naming
 - [x] Display saved classroom names without residual class prefixes; prefer the explicit name for lookup sessions without duplicate seat labels or dates.
 - [x] Passed 15 regression tests and signed-in save/readback checks with a residual 科级 tag; student pages displayed both exact custom names and renaming generated a fresh QR session. Temporary cloud records removed; build OK.
+
+# Venue class zones
+- [ ] Add rectangular row/column and pointer selection, class binding, capacity validation and independent zone ordering to the classroom grid.
+- [ ] Persist zones with seating history; show zones on charts, student lookup and full/zone PDF indexes.
+- [ ] Test 619 attendees across four zones, invalid/closed/locked seats and signed-in save/restore/lookup/export flows.

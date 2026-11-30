@@ -2,7 +2,9 @@
 import { normalizeLookupName } from './team-lookup';
 
 export interface SeatLookupEntry { name: string; label: string; r: number; c: number }
+export interface SeatLookupZone { name: string; className: string; rowStart: number; rowEnd: number; colStart: number; colEnd: number }
 export interface SeatLookupPayload {
+  zones?: SeatLookupZone[];
   kind: 'seats';
   rows: number;
   cols: number;
@@ -26,6 +28,7 @@ export function buildSeatLookupPayload(opts: {
   colAisles?: number[];
   rowAisles?: number[];
   labels: { name: string; label?: string }[];
+  zones?: SeatLookupZone[];
 }): SeatLookupPayload {
   const closed = Array.from(opts.disabledSeats);
   const closedSet = new Set(closed);
@@ -36,10 +39,12 @@ export function buildSeatLookupPayload(opts: {
   const cells = opts.seats.map((row, r) => Array.from({ length: cols }, (_, c) => {
     const name = row?.[c];
     if (!name || closedSet.has(`${r}-${c}`)) return '';
-    entries.push({ name, r, c, label: labelByName.get(name) || `第${r + 1}行第${c + 1}列` });
+    const zone = opts.zones?.find(z => r >= z.rowStart && r <= z.rowEnd && c >= z.colStart && c <= z.colEnd);
+    const seatLabel = labelByName.get(name) || `第${r + 1}行第${c + 1}列`;
+    entries.push({ name, r, c, label: zone ? `${zone.name} · ${seatLabel}` : seatLabel });
     return name;
   }));
-  return { kind: 'seats', rows, cols, doorOnRight: opts.doorOnRight, colAisles: opts.colAisles || [], rowAisles: opts.rowAisles || [], cells, closed, entries };
+  return { kind: 'seats', rows, cols, doorOnRight: opts.doorOnRight, colAisles: opts.colAisles || [], rowAisles: opts.rowAisles || [], cells, closed, entries, ...(opts.zones?.length ? { zones: opts.zones.map(({ name, className, rowStart, rowEnd, colStart, colEnd }) => ({ name, className, rowStart, rowEnd, colStart, colEnd })) } : {}) };
 }
 
 /** The seat for a typed/picked name, ignoring stray spaces. */

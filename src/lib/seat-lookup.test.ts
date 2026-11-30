@@ -2,6 +2,11 @@ import { describe, it, expect } from 'vitest';
 import { buildSeatLookupPayload, findSeatByName, buildSeatShareTitle } from './seat-lookup';
 
 describe('seat lookup', () => {
+  it('includes the assigned region in the spoken/displayed seat label without sharing private roster metadata', () => {
+    const result = buildSeatLookupPayload({ seats: [['张伟']], disabledSeats: [], doorOnRight: false, labels: [{ name: '张伟', label: '第1行第1列' }], zones: [{ name: 'A区', className: '甲班', rowStart: 0, rowEnd: 0, colStart: 0, colEnd: 0 }] });
+    expect(findSeatByName(result, '张伟')?.label).toBe('A区 · 第1行第1列');
+    expect(result.zones?.[0]).toEqual({ name: 'A区', className: '甲班', rowStart: 0, rowEnd: 0, colStart: 0, colEnd: 0 });
+  });
   const payload = buildSeatLookupPayload({
     seats: [['张伟', null, '李明'], ['王 芳', '赵六', null]],
     disabledSeats: ['1-1'],

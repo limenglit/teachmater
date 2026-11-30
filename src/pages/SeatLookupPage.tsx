@@ -160,8 +160,8 @@ export default function SeatLookupPage() {
         {searched && mySeat && (
           <div ref={resultRef} className="scroll-mt-3 rounded-xl border-2 border-primary bg-primary/5 p-5 mb-4 text-center">
             <div className="text-sm text-muted-foreground mb-1">{mySeat.name} 的座位</div>
-            <div className="flex items-center justify-center gap-2 text-2xl font-bold text-primary">
-              <MapPin className="w-6 h-6" /> {mySeat.label}
+            <div className="flex items-center justify-center gap-2 text-xl font-bold text-primary min-w-0">
+              <MapPin className="w-6 h-6 shrink-0" /><span className="break-words min-w-0">{mySeat.label}</span>
             </div>
             {canSpeak && <button type="button" onClick={() => speakSeat(mySeat.label)}
               className="mt-3 px-4 py-1.5 rounded-full text-sm border border-primary/30 text-primary bg-background active:bg-primary/10">
@@ -195,6 +195,7 @@ export default function SeatLookupPage() {
         })()}
 
         <div className="rounded-xl border border-border bg-card p-2 sm:p-3">
+          {!!payload.zones?.length && <div className="flex flex-wrap gap-2 mb-3 text-xs text-muted-foreground">{payload.zones.map((z, i) => <span key={`${z.name}-${i}`} className="break-all">{i + 1}. {z.name} · {z.className}</span>)}</div>}
           <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
             <span>{doorLeft ? '🚪 门' : '🪟 窗'}</span>
             <span className="px-6 py-1 rounded-md bg-primary/10 text-primary border border-primary/20 font-medium">讲台</span>
@@ -206,12 +207,13 @@ export default function SeatLookupPage() {
               {payload.cells.flatMap((row, r) => row.map((n, c) => {
                 const isMine = !!mySeat && mySeat.r === r && mySeat.c === c;
                 const isClosed = closed.has(`${r}-${c}`);
+                const inZone = payload.zones?.some(z => r >= z.rowStart && r <= z.rowEnd && c >= z.colStart && c <= z.colEnd);
                 return (
                   <div key={`${r}-${c}`} ref={isMine ? mineRef : undefined}
                     className={`aspect-square min-w-0 max-h-9 overflow-hidden rounded-sm leading-none flex items-center justify-center whitespace-nowrap border ${
                       isMine ? 'bg-primary text-primary-foreground border-primary font-bold ring-2 ring-primary/40'
                         : isClosed ? 'border-dashed border-border/50 bg-transparent'
-                          : n ? 'bg-muted text-muted-foreground border-border' : 'bg-background border-border/60'}`}
+                          : inZone ? 'bg-accent text-accent-foreground border-primary/30' : n ? 'bg-muted text-muted-foreground border-border' : 'bg-background border-border/60'}`}
                     style={{ gridRow: visRow(r) + 1, gridColumn: visCol(c) + 1, fontSize: cellFont }}>
                     {isMine ? '我' : n ? n.slice(0, nameChars) : ''}
                   </div>
