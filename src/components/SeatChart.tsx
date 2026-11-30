@@ -1627,7 +1627,7 @@ export default function SeatChart() {
 
             {/* 4. 操作区卡片 */}
             <div className="mb-4 p-4 rounded-xl border border-border/60 bg-muted/10 flex flex-wrap gap-3 items-center">
-              <Button onClick={autoSeat} className="gap-2">
+              <Button onClick={zones.length ? applyZoneSeating : autoSeat} className="gap-2">
                 <LayoutGrid className="w-4 h-4" /> {t('seat.autoSeat')}
               </Button>
               <Button

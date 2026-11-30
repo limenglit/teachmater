@@ -21,6 +21,7 @@ export const zoneContains = (zone: SeatZone, r: number, c: number) =>
 export const zoneAt = (zones: SeatZone[], r: number, c: number) => zones.find(z => zoneContains(z, r, c));
 
 export function zoneCells(zone: SeatZone, closed: ReadonlySet<string>, doorOnRight = false): { r: number; c: number }[] {
+  if (![zone.rowStart, zone.rowEnd, zone.colStart, zone.colEnd].every(Number.isInteger) || zone.rowEnd < zone.rowStart || zone.colEnd < zone.colStart) return [];
   const columns = Array.from({ length: Math.max(0, zone.colEnd - zone.colStart + 1) }, (_, i) => zone.colStart + i);
   if (doorOnRight) columns.reverse();
   const cells: { r: number; c: number }[] = [];
@@ -66,6 +67,7 @@ export function validateZones(zones: SeatZone[], rows: number, cols: number, clo
 export function arrangeSeatZones(opts: { zones: SeatZone[]; rows: number; cols: number; seats: (string | null)[][]; closed: ReadonlySet<string>; locked: ReadonlySet<string>; doorOnRight: boolean }): { seats: (string | null)[][]; errors: string[] } {
   const { zones, rows, cols, closed, locked, doorOnRight } = opts;
   const errors = validateZones(zones, rows, cols, closed);
+  if (opts.seats.some((row, r) => row.some((name, c) => name && (r >= rows || c >= cols)))) errors.push('缩小会场后仍有人员在范围外，请先恢复行列数或调整这些座位');
   if (!zones.length) errors.push('请先添加区域');
   const names = zones.flatMap(z => z.students.map(s => s.name.trim()));
   if (new Set(names).size !== names.length) errors.push('绑定名单存在重名，请先用学院或学号区分姓名');

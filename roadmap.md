@@ -40,6 +40,6 @@
 - [x] Passed 15 regression tests and signed-in save/readback checks with a residual 科级 tag; student pages displayed both exact custom names and renaming generated a fresh QR session. Temporary cloud records removed; build OK.
 
 # Venue class zones
-- [ ] Add rectangular row/column and pointer selection, class binding, capacity validation and independent zone ordering to the classroom grid.
-- [ ] Persist zones with seating history; show zones on charts, student lookup and full/zone PDF indexes.
-- [ ] Test 619 attendees across four zones, invalid/closed/locked seats and signed-in save/restore/lookup/export flows.
+- [x] Added rectangular row/column and pointer selection, class binding, capacity validation and independent zone ordering to the classroom grid; existing auto-seat respects zones.
+- [x] Persisted zones and captured class rosters with seating history; added chart outlines/legend, region-aware lookup speech labels and full/selected-zone PDF indexes.
+- [x] Passed 52 tests including 619 attendees across four zones, invalid/closed/locked seats; signed-in four-class seating/save/readback/restore/reload, anonymous 390px WeChat-sized lookup, PDF visual check and pointer-drag/496px controls verified. Removed temporary cloud rows; real-device WeChat remains unverified.

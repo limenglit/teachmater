@@ -29,6 +29,7 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
   const [editing, setEditing] = useState('');
   const [name, setName] = useState('');
   const [classId, setClassId] = useState('');
+  const [bindingChanged, setBindingChanged] = useState(false);
   const [order, setOrder] = useState<ZoneOrder>('horizontal');
   const [bounds, setBounds] = useState({ r1: 1, r2: Math.min(3, rows), c1: 1, c2: cols });
   const [selecting, setSelecting] = useState(false);
@@ -58,15 +59,17 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
     colStart: doorOnRight ? cols - bounds.c2 : bounds.c1 - 1,
     colEnd: doorOnRight ? cols - bounds.c1 : bounds.c2 - 1,
     classId, className: selectedClass?.name || previous?.className || '', order,
-    students: selectedClass?.students || previous?.students || [],
+    students: previous && !bindingChanged ? previous.students : selectedClass?.students || [],
   };
   const capacity = zoneCells(draft, disabled).length;
   const errors = validateZones(zones, rows, cols, disabled);
-  const reset = () => { setEditing(''); setName(''); setClassId(''); setSelecting(false); };
+  const reset = () => { setEditing(''); setName(''); setClassId(''); setSelecting(false); setBindingChanged(false); };
   const save = () => {
     // Keep explicitly disambiguated names/metadata already present in this plan.
     const members = draft.students.map(s => {
-      const matches = students.filter(current => s.studentNumber ? current.studentNumber === s.studentNumber : current.name === s.name);
+      const matches = students.filter(current => s.studentNumber
+        ? current.studentNumber === s.studentNumber && (current.name === s.name || current.name.startsWith(`${s.name}-`)) && (!current.organization || current.organization === s.organization)
+        : current.name === s.name && (!current.organization || current.organization === s.organization));
       return matches.length === 1 && matches[0] ? { ...s, ...matches[0] } : s;
     });
     const saved = { ...draft, id: editing || crypto.randomUUID(), students: members };
@@ -76,7 +79,7 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
     onChange(next); reset();
   };
   const edit = (z: SeatZone) => {
-    setEditing(z.id); setName(z.name); setClassId(z.classId); setOrder(z.order);
+    setEditing(z.id); setName(z.name); setClassId(z.classId); setOrder(z.order); setBindingChanged(false);
     const cc = [displayCol(z.colStart), displayCol(z.colEnd)];
     setBounds({ r1: z.rowStart + 1, r2: z.rowEnd + 1, c1: Math.min(...cc), c2: Math.max(...cc) });
   };
@@ -95,7 +98,7 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
       {loadError && <p role="alert" className="text-sm text-destructive">{loadError}</p>}
       <div className="flex flex-wrap gap-3 items-end">
         <label className="text-sm space-y-1 flex-1 min-w-36">区域名称<Input aria-label="区域名称" value={name} placeholder={`${String.fromCharCode(65 + zones.length)}区`} onChange={e => setName(e.target.value)} /></label>
-        <label className="text-sm space-y-1 flex-1 min-w-40">绑定班级<select aria-label="绑定班级" className="block w-full h-10 border border-input rounded-md bg-background px-2" value={classId} onChange={e => setClassId(e.target.value)}>
+        <label className="text-sm space-y-1 flex-1 min-w-40">绑定班级<select aria-label="绑定班级" className="block w-full h-10 border border-input rounded-md bg-background px-2" value={classId} onChange={e => { setClassId(e.target.value); setBindingChanged(true); }}>
           <option value="">选择班级</option>
           {previous && !classes.some(c => c.id === previous.classId) && <option value={previous.classId}>{previous.className}（已保存名单）</option>}
           {classes.map(c => <option key={c.id} value={c.id}>{c.collegeName} · {c.name}（{c.students.length}人）</option>)}
@@ -103,7 +106,7 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
         <label className="text-sm space-y-1">区内顺序<select aria-label="区内顺序" className="block h-10 border border-input rounded-md bg-background px-2" value={order} onChange={e => setOrder(e.target.value as ZoneOrder)}>{orders.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
       </div>
       <div className="flex flex-wrap items-end gap-3">
-        {([{ key: 'r1', label: '起始行', max: rows }, { key: 'r2', label: '结束行', max: rows }, { key: 'c1', label: '起始列', max: cols }, { key: 'c2', label: '结束列', max: cols }] as const).map(b => <label key={b.key} className="text-sm space-y-1">{b.label}<Input aria-label={b.label} type="number" min={1} max={b.max} value={bounds[b.key]} onChange={e => setBounds(prev => ({ ...prev, [b.key]: Number(e.target.value) }))} className="w-20" /></label>)}
+        {([{ key: 'r1', label: '起始行', max: rows }, { key: 'r2', label: '结束行', max: rows }, { key: 'c1', label: '起始列', max: cols }, { key: 'c2', label: '结束列', max: cols }] as const).map(b => <label key={b.key} className="text-sm space-y-1">{b.label}<Input aria-label={b.label} type="number" min={1} max={b.max} value={bounds[b.key]} onChange={e => setBounds(prev => ({ ...prev, [b.key]: Math.max(1, Math.min(b.max, Math.floor(Number(e.target.value) || 1))) }))} className="w-20" /></label>)}
         <Button variant={selecting ? 'default' : 'outline'} size="sm" aria-pressed={selecting} onClick={() => setSelecting(!selecting)}><LayoutGrid />框选区域</Button>
         <span className={draft.students.length > capacity ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>{draft.students.length}人 / {capacity}座{draft.students.length > capacity ? ` · 缺${draft.students.length - capacity}座` : ''}</span>
         <Button onClick={save} disabled={!classId || loading} size="sm">{editing ? <Check /> : <Plus />}{editing ? '保存区域' : '添加区域'}</Button>

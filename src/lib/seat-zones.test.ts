@@ -10,8 +10,8 @@ const run = (zones: SeatZone[], extra: Partial<Parameters<typeof arrangeSeatZone
 
 describe('venue class zones', () => {
   it('seats all 619 attendees in their four designated regions', () => {
-    const zones = [zone('正处', 0, 3, 69), zone('副处', 4, 9, 114), zone('科级', 10, 20, 237), zone('博士', 21, 29, 199)];
-    const result = run(zones);
+    const zones = [zone('正处', 0, 3, 69), zone('副处', 4, 9, 114), zone('科级', 10, 20, 237), zone('博士', 21, 30, 199)];
+    const result = run(zones, { rows: 31 });
     expect(result.errors).toEqual([]);
     expect(result.seats.flat().filter(Boolean)).toHaveLength(619);
     for (const z of zones) expect(result.seats.slice(z.rowStart, z.rowEnd + 1).flat().filter(Boolean).sort()).toEqual(z.students.map(s => s.name).sort());
@@ -32,6 +32,11 @@ describe('venue class zones', () => {
   });
   it('rejects a zone made invalid by resizing', () => {
     expect(validateZones([zone('甲', 0, 3, 1)], 2, 22, new Set())).toContain('甲区超出会场范围或起止位置错误');
+  });
+  it('does not lose occupied seats outside a shrunken room', () => {
+    const seats = [[null], ['嘉宾']];
+    expect(run([zone('甲', 0, 0, 1)], { rows: 1, seats }).seats).toBe(seats);
+    expect(run([zone('甲', 0, 0, 1)], { rows: 1, seats }).errors).toContain('缩小会场后仍有人员在范围外，请先恢复行列数或调整这些座位');
   });
   it('retains locked members and unrelated seats outside the zones', () => {
     const z = zone('甲', 0, 0, 2);
