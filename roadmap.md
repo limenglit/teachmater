@@ -43,3 +43,7 @@
 - [x] Added rectangular row/column and pointer selection, class binding, capacity validation and independent zone ordering to the classroom grid; existing auto-seat respects zones.
 - [x] Persisted zones and captured class rosters with seating history; added chart outlines/legend, region-aware lookup speech labels and full/selected-zone PDF indexes.
 - [x] Passed 52 tests including 619 attendees across four zones, invalid/closed/locked seats; signed-in four-class seating/save/readback/restore/reload, anonymous 390px WeChat-sized lookup, PDF visual check and pointer-drag/496px controls verified. Removed temporary cloud rows; real-device WeChat remains unverified.
+
+# Zone entrance printing
+- [x] Added zone/class scope, 1–8 rows per A4 landscape page, original seat labels, optional student numbers, combined PDF and independent PDF ZIP downloads; wide charts split only between seats.
+- [x] Passed 36 focused tests and signed-in four-class/55-person workspace downloads: 12-page combined PDF, four independent 3-page PDFs, selected-class 3-page PDF and 8-row single page. Checked rendered pages for clear names, Ctrl-adjusted/closed slots and original coordinates; 886px/390px controls had no horizontal overflow or runtime errors. No cloud data modified; physical printer and real phones unverified.

@@ -53,6 +53,7 @@ import { seatLabelFontPx } from '@/lib/seat-label-size';
 import { diffRoster, applyRosterDiffToNames, findUnseated, fillEmptySeats, describeRosterSync, type RosterRef } from '@/lib/roster-sync';
 import PendingMembersPanel from '@/components/teamwork/PendingMembersPanel';
 import SeatZonePanel from '@/components/seating/SeatZonePanel';
+import SeatZoneExport from '@/components/seating/SeatZoneExport';
 import { arrangeSeatZones, withSeatIndexZones, zoneAt, zoneCells, type SeatZone } from '@/lib/seat-zones';
 
 type SceneType = 'classroom' | 'smartClassroom' | 'conference' | 'concertHall' | 'banquet' | 'computerLab' | 'artStudio' | 'customLayout';
@@ -1810,6 +1811,7 @@ export default function SeatChart() {
                   {t('seat.checkin')}
                 </Button>
               )}
+              {zones.length > 0 && seats.length > 0 && <SeatZoneExport zones={zones} seats={seats} closed={disabledSeats} rows={rows} cols={cols} doorOnRight={windowOnLeft} title={recordName} students={students} labelMode={indexLabelMode} />}
             </div>
 
             {zonesOpen && <SeatZonePanel rows={rows} cols={cols} doorOnRight={windowOnLeft} disabled={disabledSeats} zones={zones} students={students} onChange={setZones} onArrange={applyZoneSeating} />}
