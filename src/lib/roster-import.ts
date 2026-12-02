@@ -64,7 +64,7 @@ export function resolveRosterColumns(headerRow: unknown[]): RosterColumns {
   // Detect 姓名 first; exclude tokens that would cause "学生学号" or "班级" to win.
   let nameCol = findCol(
     ['姓名', '名字', 'name', 'fullname', 'student', '学生'],
-    ['班', '学号', '工号', 'id', 'no'],
+    ['班', '学号', '工号', 'id', 'no', '院系', '学院', '系别', '部门', '单位', 'college', 'department', 'school', 'faculty', 'org', 'unit'],
   );
   let collegeCol = findCol([
     '院系', '学院', '系别', '部门', '单位',
@@ -92,6 +92,62 @@ export function resolveRosterColumns(headerRow: unknown[]): RosterColumns {
  * Important: this preserves every non-empty named row. Same-name students are
  * valid in real classrooms, so callers must not deduplicate by name.
  */
+export interface SelectedClassRosterPreviewResult {
+  preview: ClassRosterPreviewRow[];
+  skippedRows: number;
+}
+
+/**
+ * Parse a spreadsheet for the class currently selected in the class library.
+ * College/class columns from legacy workbooks are deliberately ignored: an
+ * import must never create or modify a class other than the selected one.
+ */
+export function buildSelectedClassRosterPreview(
+  rows: unknown[][],
+  collegeName: string,
+  className: string,
+): SelectedClassRosterPreviewResult {
+  const firstRow = rows[0] || [];
+  const hasHeader = rowHasRecognizedRosterHeader(firstRow);
+  let nameCol = 0;
+  let numberCol = -1;
+
+  if (hasHeader) {
+    const resolved = resolveRosterColumns(firstRow);
+    nameCol = resolved.nameCol;
+    numberCol = resolved.numberCol;
+  } else if (firstRow.length >= 4) {
+    // Legacy headerless layout: [院系, 班级, 学号, 姓名].
+    nameCol = 3;
+    numberCol = 2;
+  } else if (firstRow.length >= 2) {
+    // Single-class template without its header: [学号, 姓名].
+    nameCol = 1;
+    numberCol = 0;
+  }
+
+  let skippedRows = 0;
+  const preview: ClassRosterPreviewRow[] = [];
+  for (const row of hasHeader ? rows.slice(1) : rows) {
+    if (!row || row.every((cell) => !String(cell ?? '').trim())) {
+      skippedRows++;
+      continue;
+    }
+    const name = String(row[nameCol] ?? '').trim();
+    if (!name) {
+      skippedRows++;
+      continue;
+    }
+    preview.push({
+      college: collegeName,
+      className,
+      studentNumber: numberCol >= 0 ? String(row[numberCol] ?? '').trim() : '',
+      name,
+    });
+  }
+  return { preview, skippedRows };
+}
+
 export function buildClassRosterPreview(
   rows: unknown[][],
   options: ClassRosterPreviewOptions = {},

@@ -15,10 +15,9 @@ import {
   Building2, GraduationCap, Plus, Trash2, Edit2, Upload, Download, Check, X,
   ChevronRight, ChevronDown, Users, ArrowRight, Loader2, PanelLeftOpen, ArrowUpToLine, GripVertical
 } from 'lucide-react';
-import { readSpreadsheetFile, writeExcelFile, writeCsvFile } from '@/lib/excel-utils';
-import { buildClassRosterPreview, type ClassRosterPreviewRow } from '@/lib/roster-import';
+import { readSpreadsheetFile, writeExcelFile } from '@/lib/excel-utils';
+import { buildSelectedClassRosterPreview, type ClassRosterPreviewRow } from '@/lib/roster-import';
 import { setActiveClassContext } from '@/lib/class-context';
-import { decodeTextBytes } from '@/lib/text-file';
 import { buildClassStudentInserts, chunkClassStudentInserts, type ClassStudentInsertRow } from '@/lib/class-roster-import';
 
 interface College { id: string; name: string; user_id: string; sort_order?: number; }
@@ -64,7 +63,6 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   const [textImportContent, setTextImportContent] = useState('');
   const [textImportMode, setTextImportMode] = useState<'overwrite' | 'append'>('append');
   const [textDedupe, setTextDedupe] = useState(false);
-  const textFileRef = useRef<HTMLInputElement>(null);
 
   const userId = user?.id;
 
@@ -285,12 +283,18 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
         return;
       }
 
-      const warnings: string[] = [];
       const fallbackClass = selectedClass ? classes.find(c => c.id === selectedClass) : null;
       const fallbackCollege = fallbackClass ? colleges.find(c => c.id === fallbackClass.college_id) : null;
-      const defaultCollegeName = fallbackCollege?.name || '未分类院系';
-      const defaultClassName = fallbackClass?.name || '未分类班级';
-      const { preview, skippedRows, usedDefaultClass } = buildClassRosterPreview(rows, { defaultCollegeName, defaultClassName });
+      if (!fallbackClass) {
+        toast({ title: '请先选择要导入的班级', variant: 'destructive' });
+        return;
+      }
+      const warnings: string[] = [];
+      const { preview, skippedRows } = buildSelectedClassRosterPreview(
+        rows,
+        fallbackCollege?.name || '未分类院系',
+        fallbackClass.name,
+      );
 
       // Check for garbled encoding (common sign: replacement chars survived decoding)
       const allText = preview.map(r => r.name + r.college + r.className).join('');
@@ -300,9 +304,6 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
       }
 
       if (skippedRows > 0) warnings.push(`已跳过 ${skippedRows} 个空行或缺少姓名的行`);
-      if (!selectedClass && usedDefaultClass) {
-        warnings.push('部分行未填写院系/班级，已使用「未分类」占位，可在选中目标班级后重新导入');
-      }
 
       if (preview.length === 0) {
         toast({ title: t('library.fileEmpty'), variant: 'destructive' });
@@ -314,6 +315,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
       }
 
       setPreviewData(preview);
+      setTextImportOpen(false);
       setImportOpen(true);
     } catch {
       toast({ title: t('library.parseFailed'), description: '文件解析失败，请检查文件格式或编码（建议使用 UTF-8 编码的 .xlsx 或 .csv 文件）', variant: 'destructive' });
@@ -322,106 +324,52 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   };
 
   const confirmImport = async () => {
-    if (!userId || previewData.length === 0) return;
+    if (!userId || !selectedClass || previewData.length === 0) return;
     setLoading(true);
     try {
-      const grouped = new Map<string, Map<string, PreviewRow[]>>();
-      for (const row of previewData) {
-        if (!grouped.has(row.college)) grouped.set(row.college, new Map());
-        const classMap = grouped.get(row.college)!;
-        if (!classMap.has(row.className)) classMap.set(row.className, []);
-        classMap.get(row.className)!.push(row);
+      if (importMode === 'overwrite') {
+        const { error } = await supabase.from('class_students').delete().eq('class_id', selectedClass);
+        if (error) throw error;
       }
 
-      let totalInserted = 0;
+      let effectiveRows = previewData;
       let totalSkippedByDedupe = 0;
-
-      for (const [collegeName, classMap] of grouped) {
-        let college = colleges.find(c => c.name === collegeName);
-        if (!college) {
-          const { data, error } = await supabase.from('colleges').insert({ name: collegeName, user_id: userId }).select().single();
-          if (error) throw error;
-          if (data) college = data as College;
-        }
-        if (!college) continue;
-
-        for (const [className, rows] of classMap) {
-          let cls = classes.find(c => c.college_id === college!.id && c.name === className);
-          if (!cls) {
-            const { data, error } = await supabase.from('classes').insert({ name: className, college_id: college.id, user_id: userId }).select().single();
-            if (error) throw error;
-            if (data) cls = data as ClassItem;
+      if (importDedupe) {
+        const existing = importMode === 'overwrite'
+          ? new Set<string>()
+          : new Set(students.filter(s => s.class_id === selectedClass).map(s => `${s.name}|${s.student_number || ''}`));
+        const seenBatch = new Set<string>();
+        effectiveRows = [];
+        for (const row of previewData) {
+          const key = `${row.name}|${row.studentNumber || ''}`;
+          if (existing.has(key) || seenBatch.has(key)) {
+            totalSkippedByDedupe++;
+            continue;
           }
-          if (!cls) continue;
-
-          if (importMode === 'overwrite') {
-            const { error } = await supabase.from('class_students').delete().eq('class_id', cls.id);
-            if (error) throw error;
-          }
-
-          let effectiveRows = rows;
-          if (importDedupe) {
-            const existing = importMode === 'overwrite'
-              ? new Set<string>()
-              : new Set(students.filter(s => s.class_id === cls!.id).map(s => `${s.name}|${s.student_number || ''}`));
-            const seenBatch = new Set<string>();
-            effectiveRows = [];
-            for (const row of rows) {
-              const key = `${row.name}|${row.studentNumber || ''}`;
-              if (existing.has(key) || seenBatch.has(key)) {
-                totalSkippedByDedupe++;
-                continue;
-              }
-              seenBatch.add(key);
-              effectiveRows.push(row);
-            }
-          }
-
-          const inserts = buildClassStudentInserts(effectiveRows, cls.id, userId);
-          await insertClassStudentRows(inserts);
-          totalInserted += inserts.length;
+          seenBatch.add(key);
+          effectiveRows.push(row);
         }
       }
 
+      const inserts = buildClassStudentInserts(effectiveRows, selectedClass, userId);
+      await insertClassStudentRows(inserts);
       await loadAll();
       notifyClassLibraryChanged();
       setImportOpen(false);
       setPreviewData([]);
 
       const desc = [
-        `成功导入 ${totalInserted} 名学生`,
+        `成功导入 ${inserts.length} 名学生`,
         importDedupe && totalSkippedByDedupe > 0 ? `去重跳过 ${totalSkippedByDedupe} 名` : '',
       ].filter(Boolean).join('；');
       toast({
-        title: totalInserted > 0 ? t('library.importSuccess') : '无新增学生',
+        title: inserts.length > 0 ? t('library.importSuccess') : '无新增学生',
         description: desc,
-        variant: totalInserted > 0 ? 'default' : 'destructive',
+        variant: inserts.length > 0 ? 'default' : 'destructive',
       });
     } catch {
       toast({ title: '导入失败', description: '名单未完整写入，请稍后重试', variant: 'destructive' });
       setLoading(false);
-    }
-  };
-
-  const handleTextFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = decodeTextBytes(await file.arrayBuffer());
-      // Detect encoding issues
-      const garbledChars = (text.match(/[�\ufffd]/g) || []).length;
-      if (garbledChars > 0 && text.length > 0 && garbledChars / text.length > 0.05) {
-        toast({
-          title: '编码问题',
-          description: '检测到文件可能存在编码问题（乱码），请确认文件编码为 UTF-8 后重试',
-          variant: 'destructive',
-        });
-      }
-      setTextImportContent(text);
-    } catch {
-      toast({ title: t('library.parseFailed'), variant: 'destructive' });
-    } finally {
-      if (textFileRef.current) textFileRef.current.value = '';
     }
   };
 
@@ -504,28 +452,11 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
 
   const downloadTemplate = () => {
     const data = [
-      ['学生院系', '行政班', '学号', '姓名'],
-      ['计算机学院', '计科2201', '220101001', '张三'],
-      ['计算机学院', '计科2201', '220101002', '李四'],
-      ['', '', '', '王五'],
+      ['学号', '姓名'],
+      ['220101001', '张三'],
+      ['220101002', '李四'],
     ];
-    writeExcelFile(data, '学生信息', '学生信息导入模板.xlsx');
-    // Also offer a UTF-8 BOM CSV so Excel on zh-CN opens it without garbling characters
-    writeCsvFile(data, '学生信息导入模板.csv');
-  };
-
-  const exportAllToExcel = () => {
-    const data: string[][] = [[t('library.college'), t('library.class'), t('library.studentNumber'), t('library.studentName')]];
-    for (const college of colleges) {
-      const collegeClasses = classes.filter(c => c.college_id === college.id);
-      for (const cls of collegeClasses) {
-        const classStudents = students.filter(s => s.class_id === cls.id);
-        for (const s of classStudents) {
-          data.push([college.name, cls.name, s.student_number, s.name]);
-        }
-      }
-    }
-    writeExcelFile(data, t('library.title'), `${t('library.title')}.xlsx`);
+    void writeExcelFile(data, '单班名单', `${currentClass?.name || '班级'}名单导入模板.xlsx`, [18, 20]);
   };
 
   const toggleExpand = (id: string) => {
@@ -587,26 +518,9 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
       {/* Left: Tree */}
       <div className="w-full sm:w-56 lg:w-64 max-h-[40%] sm:max-h-none shrink-0 border-r border-border bg-card flex flex-col min-h-0 overflow-hidden">
         <div className="p-3 border-b border-border">
-          <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
-            <h3 className="text-sm font-semibold text-foreground flex items-center gap-1.5 min-w-0 truncate">
-              <Building2 className="w-4 h-4" /> {t('library.title')}
-            </h3>
-            <div className="flex flex-wrap justify-end gap-1 shrink-0">
-              <input ref={fileRef} type="file" accept=".xls,.xlsx,.csv,.txt,.tsv" onChange={handleFileSelect} className="hidden" />
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs whitespace-nowrap" onClick={downloadTemplate} title={t('library.downloadTemplate')}>
-                <Download className="w-3 h-3 mr-1" />
-                <span>{t('library.downloadTemplate')}</span>
-              </Button>
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs whitespace-nowrap" onClick={() => fileRef.current?.click()} title={t('library.import')}>
-                <Upload className="w-3 h-3 mr-1" />
-                <span>{t('library.import')}</span>
-              </Button>
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs whitespace-nowrap" onClick={exportAllToExcel} disabled={colleges.length === 0} title={t('library.export')}>
-                <Download className="w-3 h-3 mr-0 sm:mr-1" />
-                <span className="hidden sm:inline">{t('library.export')}</span>
-              </Button>
-            </div>
-          </div>
+          <h3 className="text-sm font-semibold text-foreground flex items-center gap-1.5 min-w-0 truncate mb-2">
+            <Building2 className="w-4 h-4" /> {t('library.title')}
+          </h3>
           <div className="flex gap-1">
             <Input
               value={newCollegeName}
@@ -724,7 +638,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
         {selectedClass ? (
           <>
-            <div className="p-3 border-b border-border bg-card flex flex-wrap items-start justify-between gap-2">
+            <div className="p-3 border-b border-border bg-card flex flex-col items-start gap-2">
               <div className="min-w-0">
                 <div className="text-xs text-muted-foreground">{currentCollege?.name}</div>
                 <h3 className="text-sm font-semibold text-foreground flex items-center gap-1.5 min-w-0">
@@ -732,9 +646,9 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
                   <span className="text-xs font-normal text-muted-foreground">({classStudents.length}{t('random.persons')})</span>
                 </h3>
               </div>
-              <div className="flex flex-wrap justify-end gap-1.5 shrink-0">
-                <Button variant="outline" size="sm" className="h-7 text-xs gap-1 whitespace-nowrap" onClick={() => setTextImportOpen(true)} title={t('sidebar.import')}>
-                  <Upload className="w-3 h-3" /> <span className="hidden sm:inline">{t('sidebar.import')}</span>
+              <div className="flex w-full flex-wrap gap-1.5">
+                <Button variant="outline" size="sm" className="h-7 text-xs gap-1 whitespace-nowrap" onClick={() => setTextImportOpen(true)} title={t('library.import')}>
+                  <Upload className="w-3 h-3" /> <span className="hidden sm:inline">{t('library.import')}</span>
                 </Button>
                 <Button variant="outline" size="sm" className="h-7 text-xs gap-1 whitespace-nowrap" onClick={loadToWorkspace} title={t('library.loadToList')}>
                   <ArrowRight className="w-3 h-3" /> <span className="hidden sm:inline">{t('library.loadToList')}</span>
@@ -795,14 +709,13 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
           </DialogHeader>
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
+              导入到 <span className="font-medium text-foreground">{currentClass?.name}</span>：
               {t('library.recordsParsed')} <span className="font-medium text-foreground">{previewData.length}</span> {t('library.records')}
             </p>
             <div className="max-h-[min(55vh,26rem)] overflow-y-auto border border-border rounded-lg">
               <table className="w-full text-xs">
                 <thead className="bg-muted sticky top-0">
                   <tr>
-                    <th className="px-2 py-1.5 text-left font-medium text-muted-foreground">{t('library.college')}</th>
-                    <th className="px-2 py-1.5 text-left font-medium text-muted-foreground">{t('library.class')}</th>
                     <th className="px-2 py-1.5 text-left font-medium text-muted-foreground">{t('library.studentNumber')}</th>
                     <th className="px-2 py-1.5 text-left font-medium text-muted-foreground">{t('library.studentName')}</th>
                   </tr>
@@ -810,14 +723,12 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
                 <tbody>
                   {previewData.slice(0, 50).map((r, i) => (
                     <tr key={i} className="border-t border-border">
-                      <td className="px-2 py-1 text-foreground">{r.college}</td>
-                      <td className="px-2 py-1 text-foreground">{r.className}</td>
                       <td className="px-2 py-1 text-muted-foreground">{r.studentNumber}</td>
                       <td className="px-2 py-1 text-foreground">{r.name}</td>
                     </tr>
                   ))}
                   {previewData.length > 50 && (
-                    <tr><td colSpan={4} className="px-2 py-1 text-center text-muted-foreground">{t('library.moreRecords').replace('{0}', String(previewData.length - 50))}</td></tr>
+                    <tr><td colSpan={2} className="px-2 py-1 text-center text-muted-foreground">{t('library.moreRecords').replace('{0}', String(previewData.length - 50))}</td></tr>
                   )}
                 </tbody>
               </table>
@@ -826,17 +737,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
               <label className="text-sm text-foreground">{t('library.existingClassHandling')}</label>
               <label className="flex items-center gap-1.5 text-sm cursor-pointer">
                 <input type="radio" checked={importMode === 'append'} onChange={() => setImportMode('append')} />
-                {(() => {
-                  const targets = new Set(previewData.map(r => `${r.college}||${r.className}`));
-                  let existing = 0;
-                  for (const key of targets) {
-                    const [cn, kn] = key.split('||');
-                    const col = colleges.find(c => c.name === cn);
-                    const cls = col ? classes.find(c => c.college_id === col.id && c.name === kn) : null;
-                    if (cls) existing += students.filter(s => s.class_id === cls.id).length;
-                  }
-                  return `${t('library.append')}（保留现有 ${existing} 人）`;
-                })()}
+                {t('library.append')}（保留现有 {classStudents.length} 人）
               </label>
               <label className="flex items-center gap-1.5 text-sm cursor-pointer">
                 <input type="radio" checked={importMode === 'overwrite'} onChange={() => setImportMode('overwrite')} />
@@ -854,13 +755,26 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
           </div>
         </DialogContent>
       </Dialog>
-      {/* Text import dialog */}
+      {/* Selected-class import dialog: template, spreadsheet and pasted text */}
       <Dialog open={textImportOpen} onOpenChange={setTextImportOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('sidebar.importTitle')}</DialogTitle>
+            <DialogTitle>{t('library.import')} · {currentClass?.name}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
+            <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
+              <p className="text-sm text-foreground">Excel / CSV 单班名单</p>
+              <p className="text-xs text-muted-foreground">模板仅含学号、姓名两列，文件内容只会导入当前班级。</p>
+              <input ref={fileRef} type="file" accept=".xls,.xlsx,.csv,.txt,.tsv" onChange={handleFileSelect} className="hidden" />
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={downloadTemplate}>
+                  <Download className="w-3.5 h-3.5 mr-1.5" /> {t('library.downloadTemplate')}
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
+                  <Upload className="w-3.5 h-3.5 mr-1.5" /> 选择名单文件
+                </Button>
+              </div>
+            </div>
             <div>
               <p className="text-sm text-muted-foreground mb-2">{t('sidebar.importPaste')}</p>
               <Textarea
@@ -885,10 +799,6 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
                 </label>
               </div>
               <Button onClick={confirmTextImport} className="mt-2 w-full" size="sm">{t('sidebar.importConfirm')}</Button>
-            </div>
-            <div className="border-t border-border pt-4">
-              <p className="text-sm text-muted-foreground mb-2">{t('sidebar.importFile')}</p>
-              <input ref={textFileRef} type="file" accept=".txt,.tsv,.csv" onChange={handleTextFileUpload} className="text-sm" />
             </div>
           </div>
         </DialogContent>
