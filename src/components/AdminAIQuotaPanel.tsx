@@ -28,6 +28,11 @@ export default function AdminAIQuotaPanel() {
   const [editLimit, setEditLimit] = useState<string>('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [credits, setCredits] = useState<Record<string, { balance: number; expires_at: string | null }>>({});
+  const [batchCredits, setBatchCredits] = useState<string>('');
+  const [editingCreditsUser, setEditingCreditsUser] = useState<string | null>(null);
+  const [editCredits, setEditCredits] = useState<string>('');
+  const [editExpires, setEditExpires] = useState<string>('');
 
   useEffect(() => { void loadUsers(); }, []);
 
@@ -36,6 +41,12 @@ export default function AdminAIQuotaPanel() {
     const { data, error } = await supabase.rpc('admin_get_users_with_limits' as any);
     if (!error && data) {
       setUsers((data as any) as UserWithLimit[]);
+    }
+    const { data: cr } = await (supabase as any).rpc('admin_get_user_ai_credits');
+    if (Array.isArray(cr)) {
+      const map: Record<string, { balance: number; expires_at: string | null }> = {};
+      for (const r of cr) map[r.user_id] = { balance: r.balance, expires_at: r.expires_at };
+      setCredits(map);
     }
     setLoading(false);
   };
@@ -97,6 +108,24 @@ export default function AdminAIQuotaPanel() {
     }
   };
 
+  const saveCredits = async (ids: string[], value: string, expires: string | null) => {
+    const n = parseInt(value);
+    if (isNaN(n) || n < 0) { toast({ title: '请输入不小于 0 的次数', variant: 'destructive' }); return false; }
+    setSaving(true);
+    const { error } = await (supabase as any).rpc('admin_set_ai_credits', { p_user_ids: ids, p_credits: n, p_expires_at: expires || null });
+    setSaving(false);
+    if (error) { toast({ title: t('admin.aiQuota.setFailed'), description: error.message, variant: 'destructive' }); return false; }
+    toast({ title: t('admin.aiQuota.setSuccess') });
+    setCredits(prev => { const next = { ...prev }; for (const id of ids) next[id] = { balance: n, expires_at: expires || null }; return next; });
+    return true;
+  };
+
+  const handleBatchCredits = async () => {
+    const ids = Array.from(selected);
+    if (ids.length === 0) { toast({ title: t('admin.aiQuota.selectUsers'), variant: 'destructive' }); return; }
+    if (await saveCredits(ids, batchCredits, null)) { setBatchCredits(''); setSelected(new Set()); }
+  };
+
   const handleResetUser = async (userId: string) => {
     setSaving(true);
     const { error } = await supabase.from('user_ai_limits' as any).delete().eq('user_id', userId);
@@ -118,6 +147,7 @@ export default function AdminAIQuotaPanel() {
         <h2 className="text-sm font-semibold text-foreground">{t('admin.aiQuota.title')}</h2>
       </div>
       <p className="text-xs text-muted-foreground">{t('admin.aiQuota.desc')}</p>
+      <p className="text-xs text-muted-foreground">每日次数用完后，自动扣"总次数"（充值或管理员设置，不按天重置；未填到期日则永不过期）。</p>
 
       {/* Search */}
       <div className="relative">
@@ -129,7 +159,7 @@ export default function AdminAIQuotaPanel() {
       {selected.size > 0 && (
         <div className="flex items-center gap-2 p-3 bg-accent/50 rounded-lg border border-border">
           <span className="text-sm text-foreground font-medium">{t('admin.selected').replace('{0}', String(selected.size))}</span>
-          <div className="flex gap-2 ml-auto items-center">
+          <div className="flex flex-wrap gap-2 ml-auto items-center">
             <Input
               type="number" min={-1} value={batchLimit}
               onChange={e => setBatchLimit(e.target.value)}
@@ -139,6 +169,15 @@ export default function AdminAIQuotaPanel() {
             <Button size="sm" className="h-7 text-xs gap-1" onClick={handleBatchSet} disabled={saving || !batchLimit}>
               {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
               {t('admin.aiQuota.apply')}
+            </Button>
+            <Input
+              type="number" min={0} value={batchCredits}
+              onChange={e => setBatchCredits(e.target.value)}
+              placeholder="总次数（不按天）"
+              className="w-32 h-7 text-xs"
+            />
+            <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={handleBatchCredits} disabled={saving || !batchCredits}>
+              设总次数
             </Button>
           </div>
         </div>
@@ -159,7 +198,7 @@ export default function AdminAIQuotaPanel() {
                 {u.nickname && <span className="text-xs text-muted-foreground">{u.nickname}</span>}
               </div>
             </div>
-            <div className="flex items-center gap-2 ml-3">
+            <div className="flex flex-wrap items-center justify-end gap-2 ml-3">
               {editingUser === u.user_id ? (
                 <>
                   <Input
@@ -186,6 +225,25 @@ export default function AdminAIQuotaPanel() {
                       {t('admin.aiQuota.reset')}
                     </Button>
                   )}
+                </>
+              )}
+              {editingCreditsUser === u.user_id ? (
+                <>
+                  <Input type="number" min={0} value={editCredits} onChange={e => setEditCredits(e.target.value)} className="w-20 h-7 text-xs text-center" aria-label="总次数" autoFocus />
+                  <Input type="date" value={editExpires} onChange={e => setEditExpires(e.target.value)} className="w-36 h-7 text-xs" aria-label="到期日" />
+                  <Button size="sm" className="h-7 text-xs" disabled={saving} onClick={async () => { if (await saveCredits([u.user_id], editCredits, editExpires || null)) setEditingCreditsUser(null); }}>
+                    {t('admin.aiQuota.apply')}
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setEditingCreditsUser(null)}>✕</Button>
+                </>
+              ) : (
+                <>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-accent text-foreground" title={credits[u.user_id]?.expires_at ? `${credits[u.user_id]?.expires_at} 到期` : '永不过期'}>
+                    总 {credits[u.user_id]?.balance ?? 0} 次
+                  </span>
+                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { setEditingCreditsUser(u.user_id); setEditCredits(String(credits[u.user_id]?.balance ?? 0)); setEditExpires(credits[u.user_id]?.expires_at ?? ''); }}>
+                    设总次数
+                  </Button>
                 </>
               )}
             </div>

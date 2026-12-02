@@ -46,7 +46,7 @@ const AIQuotaBadge = () => {
         title={
           unlimited
             ? 'AI 次数：无限制'
-            : `今日免费剩余 ${remaining}/${limit} 次${purchasedRemaining > 0 ? ` · 已购余额 ${purchasedRemaining} 次（${purchasedExpiresAt} 到期）` : ''}`
+            : `今日免费剩余 ${remaining}/${limit} 次${purchasedRemaining > 0 ? ` · 总次数余额 ${purchasedRemaining} 次（${purchasedExpiresAt ? `${purchasedExpiresAt} 到期` : '永不过期'}）` : ''}`
         }
       >
         · AI 剩余 {freeLabel}

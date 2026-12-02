@@ -3,9 +3,9 @@
  *
  * Priority chain when consuming:
  *   1. Admin users → unlimited (-1)
- *   2. Purchased credits (user_ai_credits, current month) → deduct one via RPC
- *   3. Registered user with individual daily limit → local counter
- *   4. Otherwise → system_config daily limit → local counter
+ *   2. Daily free allowance (individual daily limit, else system_config default)
+ *   3. Then total-count credits (user_ai_credits; purchased or admin-set, not per day)
+ *   The server-side consume_ai_quota RPC applies the same order authoritatively.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -114,28 +114,25 @@ export function useAIQuota(): AIQuota {
 
   const consume = useCallback((): boolean => {
     if (isAdmin) return true;
-    // Prefer purchased pack: optimistic local decrement + async server deduction.
-    if (user && purchasedRemaining > 0) {
-      setPurchasedRemaining(n => Math.max(0, n - 1));
-      void (async () => {
-        const { error } = await (supabase as any).rpc('consume_purchased_ai_credit');
-        if (error) {
-          // Roll back on failure; refresh from server to reconcile.
-          void refreshPurchased();
-        }
-        try { window.dispatchEvent(new CustomEvent('ai-quota-changed', { detail: { key } })); } catch { /* noop */ }
-      })();
+    if (effectiveLimit === -1) return true;
+    // 1) Daily free allowance first.
+    const usage = readUsage(key);
+    if (usage.count < effectiveLimit) {
+      usage.count += 1;
+      writeUsage(key, usage);
+      setTick(t => t + 1);
+      try { window.dispatchEvent(new CustomEvent('ai-quota-changed', { detail: { key } })); } catch { /* noop */ }
       return true;
     }
-    // Fallback: daily free counter
-    if (effectiveLimit === -1) return true;
-    const usage = readUsage(key);
-    if (usage.count >= effectiveLimit) return false;
-    usage.count += 1;
-    writeUsage(key, usage);
-    setTick(t => t + 1);
-    try { window.dispatchEvent(new CustomEvent('ai-quota-changed', { detail: { key } })); } catch { /* noop */ }
-    return true;
+    // 2) Then total-count credits (purchased / admin-granted, not per day).
+    //    The server (consume_ai_quota) does the real deduction; update optimistically
+    //    and reconcile from the server shortly after.
+    if (user && purchasedRemaining > 0) {
+      setPurchasedRemaining(n => Math.max(0, n - 1));
+      window.setTimeout(() => { void refreshPurchased(); }, 4000);
+      return true;
+    }
+    return false;
   }, [effectiveLimit, key, isAdmin, user, purchasedRemaining, refreshPurchased]);
 
   return {

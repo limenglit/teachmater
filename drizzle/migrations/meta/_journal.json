@@ -64,6 +64,13 @@
       "when": 1795515054103,
       "tag": "0008_remove_guest_seat_chart_uploads",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796183060641,
+      "tag": "0009_ai_quota_total_credits",
+      "breakpoints": true
     }
   ]
 }
