@@ -80,4 +80,29 @@ describe('roster edits after seating', () => {
     expect(screen.queryByText(/位同学未就座/)).toBeNull();
     expect(screen.getAllByText('新来的').length).toBeGreaterThan(0);
   }, 20000);
+
+  it('seat chart: Enter saves the history under the entered plan name', async () => {
+    const { default: SeatChart } = await import('./SeatChart');
+    render(<SeatChart />, { wrapper });
+    fireEvent.click(screen.getByText('自动排座'));
+    const input = screen.getByRole('textbox', { name: '座位方案名称' });
+    fireEvent.change(input, { target: { value: '期末联排方案' } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+
+    const items = JSON.parse(localStorage.getItem('teachmate_classroom_history') ?? '[]') as Array<{ name: string }>;
+    expect(items.map(item => item.name)).toEqual(['期末联排方案']);
+  }, 20000);
+
+  it('seat chart: Enter while composing Chinese text does not save history', async () => {
+    const { default: SeatChart } = await import('./SeatChart');
+    render(<SeatChart />, { wrapper });
+    fireEvent.click(screen.getByText('自动排座'));
+    const input = screen.getByRole('textbox', { name: '座位方案名称' });
+    fireEvent.change(input, { target: { value: '正在输入' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+
+    expect(localStorage.getItem('teachmate_classroom_history')).toBeNull();
+  }, 20000);
 });

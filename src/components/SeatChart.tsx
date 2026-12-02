@@ -1482,16 +1482,6 @@ export default function SeatChart() {
               {strategyOpen && (
                 <div className="px-4 pb-4 pt-2">
                   <div className="flex flex-wrap gap-3 items-center">
-                    <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
-                      名称
-                      <Input
-                        type="text"
-                        value={recordName}
-                        onChange={e => setRecordName(e.target.value)}
-                        placeholder="输入名称（用于保存历史和导出文件名）"
-                        className="h-8 w-full sm:w-72"
-                      />
-                    </label>
                     <label
                       className="flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg border border-border bg-card cursor-pointer"
                       title="勾选后，再次排座会保留已就座学生，只把新加载的班级名单排入剩余空位（可反复加载新班级接序排座）"
@@ -1680,9 +1670,24 @@ export default function SeatChart() {
                 <Users className="w-4 h-4" /> {t('seat.roster.title')}
               </Button>
               <Button variant={zonesOpen ? 'secondary' : 'outline'} aria-expanded={zonesOpen} onClick={() => setZonesOpen(v => !v)} className="gap-2"><LayoutGrid className="w-4 h-4" />会场分区{zones.length ? `（${zones.length}）` : ''}</Button>
-              <Button variant="outline" onClick={saveClassroomToHistory} className="gap-2" disabled={seats.length === 0}>
-                <Save className="w-4 h-4" /> {t('seat.toolbar.saveHistory')}
-              </Button>
+              <div className="flex w-full sm:w-auto min-w-0 items-center gap-2">
+                <Input
+                  type="text"
+                  aria-label="座位方案名称"
+                  value={recordName}
+                  onChange={e => setRecordName(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    void saveClassroomToHistory();
+                  }}
+                  placeholder="输入方案名称（用于保存/导出）"
+                  className="h-9 min-w-0 flex-1 sm:w-56 sm:flex-none"
+                />
+                <Button variant="outline" onClick={saveClassroomToHistory} className="shrink-0 gap-2" disabled={seats.length === 0}>
+                  <Save className="w-4 h-4" /> {t('seat.toolbar.saveHistory')}
+                </Button>
+              </div>
               <select
                 value={selectedHistoryId}
                 onChange={e => setSelectedHistoryId(e.target.value)}
