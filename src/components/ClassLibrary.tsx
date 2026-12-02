@@ -60,6 +60,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [textImportOpen, setTextImportOpen] = useState(false);
+  const [importTab, setImportTab] = useState<'paste' | 'file'>('paste');
   const [textImportContent, setTextImportContent] = useState('');
   const [textImportMode, setTextImportMode] = useState<'overwrite' | 'append'>('append');
   const [textDedupe, setTextDedupe] = useState(false);
@@ -757,48 +758,77 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
       </Dialog>
       {/* Selected-class import dialog: template, spreadsheet and pasted text */}
       <Dialog open={textImportOpen} onOpenChange={setTextImportOpen}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent className="flex max-h-[82dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+          <DialogHeader className="shrink-0 border-b border-border px-5 pb-3 pt-5">
             <DialogTitle>{t('library.import')} · {currentClass?.name}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
-              <p className="text-sm text-foreground">Excel / CSV 单班名单</p>
-              <p className="text-xs text-muted-foreground">模板仅含学号、姓名两列，文件内容只会导入当前班级。</p>
-              <input ref={fileRef} type="file" accept=".xls,.xlsx,.csv,.txt,.tsv" onChange={handleFileSelect} className="hidden" />
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" size="sm" onClick={downloadTemplate}>
-                  <Download className="w-3.5 h-3.5 mr-1.5" /> {t('library.downloadTemplate')}
-                </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-                  <Upload className="w-3.5 h-3.5 mr-1.5" /> 选择名单文件
-                </Button>
-              </div>
+            <div role="tablist" className="mt-3 grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+              {(['paste', 'file'] as const).map(tab => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={importTab === tab}
+                  onClick={() => setImportTab(tab)}
+                  className={`h-8 rounded-md text-sm transition-colors ${importTab === tab ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}
+                >
+                  {tab === 'paste' ? '文本粘贴' : '文件上传'}
+                </button>
+              ))}
             </div>
-            <div>
-              <p className="text-sm text-muted-foreground mb-2">{t('sidebar.importPaste')}</p>
-              <Textarea
-                value={textImportContent}
-                onChange={e => setTextImportContent(e.target.value)}
-                placeholder="张三&#10;李四&#10;王五"
-                rows={8}
-              />
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3">
-                <label className="text-sm text-foreground">{t('library.existingClassHandling')}</label>
-                <label className="flex items-center gap-1.5 text-sm cursor-pointer">
-                  <input type="radio" checked={textImportMode === 'append'} onChange={() => setTextImportMode('append')} />
-                  {t('library.append')}（保留现有 {classStudents.length} 人）
-                </label>
-                <label className="flex items-center gap-1.5 text-sm cursor-pointer">
-                  <input type="radio" checked={textImportMode === 'overwrite'} onChange={() => setTextImportMode('overwrite')} />
-                  {t('library.overwrite')}
-                </label>
-                <label className="flex items-center gap-1.5 text-sm cursor-pointer ml-auto">
-                  <input type="checkbox" checked={textDedupe} onChange={e => setTextDedupe(e.target.checked)} />
-                  去重
-                </label>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <input ref={fileRef} type="file" accept=".xls,.xlsx,.csv,.txt,.tsv" onChange={handleFileSelect} className="hidden" />
+            {importTab === 'file' ? (
+              <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
+                <p className="text-sm text-foreground">Excel / CSV 单班名单</p>
+                <p className="text-xs text-muted-foreground">模板仅含学号、姓名两列，文件内容只会导入当前班级。选择文件后会自动导入。</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={downloadTemplate}>
+                    <Download className="w-3.5 h-3.5 mr-1.5" /> {t('library.downloadTemplate')}
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
+                    <Upload className="w-3.5 h-3.5 mr-1.5" /> 选择名单文件
+                  </Button>
+                </div>
               </div>
-              <Button onClick={confirmTextImport} className="mt-2 w-full" size="sm">{t('sidebar.importConfirm')}</Button>
+            ) : (
+              <div>
+                <p className="text-sm text-muted-foreground mb-2">{t('sidebar.importPaste')}</p>
+                <Textarea
+                  value={textImportContent}
+                  onChange={e => setTextImportContent(e.target.value)}
+                  placeholder="张三&#10;李四&#10;王五"
+                  rows={6}
+                  className="max-h-[40dvh]"
+                />
+              </div>
+            )}
+          </div>
+          <div className="shrink-0 space-y-3 border-t border-border bg-background px-5 py-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <label className="text-sm text-foreground">{t('library.existingClassHandling')}</label>
+              <label className="flex items-center gap-1.5 text-sm cursor-pointer">
+                <input type="radio" checked={textImportMode === 'append'} onChange={() => setTextImportMode('append')} />
+                {t('library.append')}（保留现有 {classStudents.length} 人）
+              </label>
+              <label className="flex items-center gap-1.5 text-sm cursor-pointer">
+                <input type="radio" checked={textImportMode === 'overwrite'} onChange={() => setTextImportMode('overwrite')} />
+                {t('library.overwrite')}
+              </label>
+              <label className="flex items-center gap-1.5 text-sm cursor-pointer ml-auto">
+                <input type="checkbox" checked={textDedupe} onChange={e => setTextDedupe(e.target.checked)} />
+                去重
+              </label>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => setTextImportOpen(false)}>{t('library.cancel')}</Button>
+              {importTab === 'paste' ? (
+                <Button onClick={confirmTextImport} className="flex-1">{t('sidebar.importConfirm')}</Button>
+              ) : (
+                <Button onClick={() => fileRef.current?.click()} className="flex-1">
+                  <Upload className="w-4 h-4 mr-1.5" /> 选择名单文件
+                </Button>
+              )}
             </div>
           </div>
         </DialogContent>
