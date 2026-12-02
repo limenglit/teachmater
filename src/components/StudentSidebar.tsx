@@ -347,11 +347,11 @@ export default function StudentSidebar({ onClose, collapsed, onToggleCollapse, o
                 <Upload className="w-3 h-3 mr-1 shrink-0" /> {t('sidebar.import')}
               </Button>
             </DialogTrigger>
-            <DialogContent className="max-w-2xl max-h-[calc(var(--app-vh,100dvh)-2rem)]" onOpenAutoFocus={(event) => { if (!manualPaste) return; event.preventDefault(); document.getElementById('roster-import-text')?.focus(); }}>
-              <DialogHeader>
+            <DialogContent className="flex max-h-[min(82dvh,calc(var(--app-vh,100dvh)-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl" onOpenAutoFocus={(event) => { if (!manualPaste) return; event.preventDefault(); document.getElementById('roster-import-text')?.focus(); }}>
+              <DialogHeader className="shrink-0 border-b border-border px-5 pb-3 pt-5">
                 <DialogTitle>{t('sidebar.importTitle')}</DialogTitle>
               </DialogHeader>
-              <div className="space-y-4 max-h-[70vh] overflow-y-auto">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-3">
                 <div>
                   <p className="text-sm text-muted-foreground mb-2">{manualPaste ? '在下方文本框长按粘贴名单' : t('sidebar.importPaste')}</p>
                   <Textarea
@@ -360,7 +360,7 @@ export default function StudentSidebar({ onClose, collapsed, onToggleCollapse, o
                     value={importText}
                     onChange={e => setImportText(e.target.value)}
                     placeholder="姓名,性别,单位,职务&#10;张三,男,物理学院,组长&#10;李四,女,化学学院,组员"
-                    rows={6}
+                    rows={4}
                   />
                 </div>
                 <div className="border-t border-border pt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -473,8 +473,10 @@ export default function StudentSidebar({ onClose, collapsed, onToggleCollapse, o
                       </div>
                     </>
                   )}
-
-                  <div className="flex items-center gap-2 text-xs">
+                </div>
+              </div>
+              <div className="shrink-0 space-y-2 border-t border-border bg-muted/30 px-5 py-3">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="text-muted-foreground">导入方式：</span>
                     <label className="inline-flex items-center gap-1 cursor-pointer">
                       <input type="radio" name="import-mode" checked={importMode === 'append'} onChange={() => setImportMode('append')} />
@@ -495,7 +497,6 @@ export default function StudentSidebar({ onClose, collapsed, onToggleCollapse, o
                     {importMode === 'append' ? '追加到名单' : (t('sidebar.importConfirm') || '导入')}
                     {preview.validCount > 0 && ` (${preview.validCount})`}
                   </Button>
-                </div>
               </div>
             </DialogContent>
           </Dialog>

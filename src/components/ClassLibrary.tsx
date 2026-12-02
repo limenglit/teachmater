@@ -704,16 +704,16 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
 
       {/* Excel import preview dialog */}
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[82dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+          <DialogHeader className="shrink-0 border-b border-border px-5 pb-3 pt-5">
             <DialogTitle>{t('library.importPreview')}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
               导入到 <span className="font-medium text-foreground">{currentClass?.name}</span>：
               {t('library.recordsParsed')} <span className="font-medium text-foreground">{previewData.length}</span> {t('library.records')}
             </p>
-            <div className="max-h-[min(55vh,26rem)] overflow-y-auto border border-border rounded-lg">
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+            <div className="border border-border rounded-lg">
               <table className="w-full text-xs">
                 <thead className="bg-muted sticky top-0">
                   <tr>
@@ -734,6 +734,8 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
                 </tbody>
               </table>
             </div>
+          </div>
+          <div className="shrink-0 space-y-3 border-t border-border bg-muted/30 px-5 py-3">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <label className="text-sm text-foreground">{t('library.existingClassHandling')}</label>
               <label className="flex items-center gap-1.5 text-sm cursor-pointer">
