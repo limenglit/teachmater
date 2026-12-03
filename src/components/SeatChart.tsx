@@ -54,6 +54,8 @@ import { diffRoster, applyRosterDiffToNames, findUnseated, fillEmptySeats, descr
 import PendingMembersPanel from '@/components/teamwork/PendingMembersPanel';
 import SeatZonePanel from '@/components/seating/SeatZonePanel';
 import SeatZoneExport from '@/components/seating/SeatZoneExport';
+const zoneColorVar = (i: number) => `var(--zone-${(i % 6) + 1})`;
+const zoneLetter = (i: number) => String.fromCharCode(65 + (i % 26));
 import { arrangeSeatZones, withSeatIndexZones, zoneAt, zoneCells, type SeatZone } from '@/lib/seat-zones';
 
 type SceneType = 'classroom' | 'smartClassroom' | 'conference' | 'concertHall' | 'banquet' | 'computerLab' | 'artStudio' | 'customLayout';
@@ -118,6 +120,7 @@ export default function SeatChart() {
   const [cols, setCols] = useState(8);
   const [seats, setSeats] = useState<(string | null)[][]>([]);
   const [zones, setZones] = useState<SeatZone[]>([]);
+  const [focusZoneId, setFocusZoneId] = useState<string | null>(null);
   const [zonesOpen, setZonesOpen] = useState(false);
   const [exportZoneId, setExportZoneId] = useState('');
   const [recordName, setRecordName] = useState('');
@@ -1214,6 +1217,9 @@ export default function SeatChart() {
         const isDisabled = disabledSeats.has(seatKey(ri, ci));
         const isLocked = lockedSeats.has(seatKey(ri, ci));
         const seatZone = zoneAt(zones, ri, ci);
+        const zoneIdx = seatZone ? zones.indexOf(seatZone) : -1;
+        const zoneColor = zoneIdx >= 0 ? zoneColorVar(zoneIdx) : undefined;
+        const dimmed = !!focusZoneId && zones.some(z => z.id === focusZoneId) && seatZone?.id !== focusZoneId;
 
         elements.push(
           <div key={`seat-${ri}-${ci}`} draggable={!!name && !isDisabled && !isLocked}
@@ -1235,14 +1241,16 @@ export default function SeatChart() {
             }}
             onDoubleClick={() => { if (name && !isDisabled) moveToLeavePool(ri, ci, name); }}
             title={isLocked ? '已锁定（Shift+点击解锁，自动排座时保持不动）' : name ? 'Shift+点击锁定该学生位置 · 双击移入请假池' : undefined}
-            style={{ gridRow: getVisualRow(ri, rowAisles) + seatAreaStartRow, gridColumn: toGridCol(visualCol) }}
-            className={`relative w-16 h-12 rounded-lg border text-xs flex items-center justify-center transition-all select-none
+            style={{ gridRow: getVisualRow(ri, rowAisles) + seatAreaStartRow, gridColumn: toGridCol(visualCol), ...(zoneColor && !isDisabled && !isLocked ? { backgroundColor: `hsl(${zoneColor} / ${name ? 0.14 : 0.08})` } : {}), ...(dimmed ? { opacity: 0.25 } : {}) }}
+            className={`relative overflow-hidden w-16 h-12 rounded-lg border text-xs flex items-center justify-center transition-all select-none
               ${isDisabled ? 'bg-destructive/10 border-destructive/30 text-destructive cursor-pointer'
                 : isLocked ? `bg-amber-50 dark:bg-amber-950/40 border-amber-400/70 text-foreground shadow-card cursor-not-allowed ring-1 ring-amber-300/60`
                 : name ? `bg-card border-border text-foreground shadow-card cursor-grab active:cursor-grabbing hover:border-primary/40 ${isDragging ? 'opacity-30 scale-90' : ''} ${isOver ? 'ring-2 ring-primary/40 border-primary/40 scale-105' : ''}`
                 : `bg-muted/50 border-dashed border-border text-muted-foreground cursor-pointer hover:border-destructive/40 ${isOver && dragFrom ? 'ring-2 ring-primary/30 border-primary/30' : ''}`}`}
           >
             {isDisabled ? <X className="w-4 h-4" /> : formatSeatLabel(name)}
+            {zoneColor && !isDisabled && <span aria-hidden="true" data-zone-band className="absolute inset-x-0 top-0 h-[3px]" style={{ backgroundColor: `hsl(${zoneColor})` }} />}
+            {zoneColor && !isDisabled && !isLocked && <span aria-hidden="true" className="absolute top-[3px] right-[3px] text-[8px] font-semibold leading-none" style={{ color: `hsl(${zoneColor})` }}>{zoneLetter(zoneIdx)}</span>}
             {isLocked && !isDisabled && (
               <Lock className="absolute top-[2px] right-[2px] w-2.5 h-2.5 text-amber-600 dark:text-amber-400" aria-label="locked" />
             )}
@@ -1332,17 +1340,17 @@ export default function SeatChart() {
           if (r >= rows || c >= cols) return;
           const vr = getVisualRow(r, rowAisles) + seatAreaStartRow;
           const gc = toGridCol(realToVisualCol(c));
-          elements.push(<div key={`zone-cell-${zone.id}-${r}-${c}`} aria-hidden="true" className="pointer-events-none z-10 border-2 border-dashed border-primary rounded-md relative" style={{ gridRow: `${vr} / ${vr + 1}`, gridColumn: `${gc} / ${gc + 1}` }}>
-            {i === 0 && <span className="absolute top-0 left-0 bg-background text-primary text-[9px] leading-none px-0.5">{index + 1}</span>}
+          elements.push(<div key={`zone-cell-${zone.id}-${r}-${c}`} aria-hidden="true" className="pointer-events-none z-10 border-2 border-dashed rounded-md relative" style={{ gridRow: `${vr} / ${vr + 1}`, gridColumn: `${gc} / ${gc + 1}`, borderColor: `hsl(${zoneColorVar(index)})`, opacity: focusZoneId && focusZoneId !== zone.id ? 0.3 : 1 }}>
+            {i === 0 && <span className="absolute top-0 left-0 bg-background text-[9px] font-semibold leading-none px-0.5" style={{ color: `hsl(${zoneColorVar(index)})` }}>{zoneLetter(index)}</span>}
           </div>);
         });
         return;
       }
       const firstRow = getVisualRow(zone.rowStart, rowAisles) + seatAreaStartRow;
       const lastRow = getVisualRow(zone.rowEnd, rowAisles) + seatAreaStartRow;
-      elements.push(<div key={`zone-outline-${zone.id}`} aria-hidden="true" className="pointer-events-none z-10 border-2 border-dashed border-primary rounded-md relative"
-        style={{ gridRow: `${firstRow} / ${lastRow + 1}`, gridColumn: `${toGridCol(realToVisualCol(zone.colStart))} / ${toGridCol(realToVisualCol(zone.colEnd)) + 1}` }}>
-        <span className="absolute top-0 left-0 bg-background text-primary text-[9px] leading-none px-0.5">{index + 1}</span>
+      elements.push(<div key={`zone-outline-${zone.id}`} aria-hidden="true" className="pointer-events-none z-10 border-2 border-dashed rounded-md relative"
+        style={{ gridRow: `${firstRow} / ${lastRow + 1}`, gridColumn: `${toGridCol(realToVisualCol(zone.colStart))} / ${toGridCol(realToVisualCol(zone.colEnd)) + 1}`, borderColor: `hsl(${zoneColorVar(index)})`, opacity: focusZoneId && focusZoneId !== zone.id ? 0.3 : 1 }}>
+        <span className="absolute -top-2 left-1 bg-background rounded-sm text-[10px] font-semibold leading-none px-1 py-0.5" style={{ color: `hsl(${zoneColorVar(index)})` }}>{zoneLetter(index)} · {zone.name}</span>
       </div>);
     });
 
@@ -1860,7 +1868,7 @@ export default function SeatChart() {
 
             {/* 6. 座位可视化与主内容区 */}
             <div ref={printRef}>
-              {zones.length > 0 && <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-foreground" data-zone-legend>{zones.map((z, i) => <span key={z.id}>{i + 1}. {z.name} · {z.className}（第{z.rowStart + 1}–{z.rowEnd + 1}行，第{Math.min(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}–{Math.max(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}列{z.added?.length ? ` +${z.added.length}座` : ''}{z.removed?.length ? ` −${z.removed.length}座` : ''}）</span>)}</div>}
+              {zones.length > 0 && <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-foreground" data-zone-legend>{zones.map((z, i) => <button type="button" key={z.id} aria-pressed={focusZoneId === z.id} title={focusZoneId === z.id ? '再次点击取消聚焦' : '点击聚焦该区域'} onClick={() => setFocusZoneId(v => v === z.id ? null : z.id)} className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-left transition-colors ${focusZoneId === z.id ? 'border-foreground/40 bg-muted' : 'border-transparent hover:bg-muted/60'} ${focusZoneId && focusZoneId !== z.id ? 'opacity-50' : ''}`}><span aria-hidden="true" className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: `hsl(${zoneColorVar(i)})` }} />{zoneLetter(i)}. {z.name} · {z.className}（第{z.rowStart + 1}–{z.rowEnd + 1}行，第{Math.min(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}–{Math.max(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}列{z.added?.length ? ` +${z.added.length}座` : ''}{z.removed?.length ? ` −${z.removed.length}座` : ''}）</button>)}</div>}
               <div className="mb-4 flex items-center justify-center gap-3">
                 <div className="cursor-default select-none" title={windowOnLeft ? t('seat.window') : t('seat.door')}>
                   {windowOnLeft ? <span className={sideIconClass}>🪟</span> : <span className={sideIconClass}>🚪</span>}

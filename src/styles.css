@@ -628,3 +628,6 @@ html.is-wechat [data-own-pinch] {
 .cast-turn-270 { transform: rotate(270deg) scale(.72); }
 .cast-qr { background: hsl(var(--cast-qr)); padding: 8px; border-radius: 8px; }
 .cast-phone { min-height: 100vh; min-height: 100dvh; }
+/* Venue zone palette (muted Morandi tones), used as hsl(var(--zone-N)) */
+:root { --zone-1: 212 45% 58%; --zone-2: 172 35% 46%; --zone-3: 262 30% 62%; --zone-4: 28 60% 58%; --zone-5: 25 25% 48%; --zone-6: 340 35% 60%; }
+.dark { --zone-1: 212 45% 64%; --zone-2: 172 35% 54%; --zone-3: 262 32% 70%; --zone-4: 28 60% 64%; --zone-5: 25 25% 60%; --zone-6: 340 38% 68%; }
