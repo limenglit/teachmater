@@ -96,3 +96,19 @@ describe('Ctrl-click zone adjustments', () => {
     expect(validateZones([a, b], 30, 22, new Set())).toEqual([]);
   });
 });
+
+describe('auto-fill zone', () => {
+  const z = (over: Partial<SeatZone>): SeatZone => ({ id: 'a', name: 'A区', rowStart: 0, rowEnd: 1, colStart: 0, colEnd: 1, classId: 'c', className: 'C', order: 'horizontal', students: [], ...over });
+  it('adds the nearest free seats until the class fits, skipping closed and other zones', async () => {
+    const { autoFillZone, zoneCells } = await import('./seat-zones');
+    const zone = z({});
+    const other = z({ id: 'b', rowStart: 0, rowEnd: 1, colStart: 2, colEnd: 3 });
+    const add = autoFillZone(zone, [zone, other], 6, 4, 4, new Set(['2-0']));
+    expect(add).toEqual(['2-1', '2-2']);
+    expect(zoneCells({ ...zone, added: add }, new Set(['2-0'])).length).toBe(6);
+  });
+  it('adds nothing when capacity is already enough', async () => {
+    const { autoFillZone } = await import('./seat-zones');
+    expect(autoFillZone(z({}), [], 3, 4, 4, new Set())).toEqual([]);
+  });
+});

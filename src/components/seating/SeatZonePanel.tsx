@@ -6,7 +6,7 @@ import { fetchClassLibrary } from '@/lib/class-library-fetch';
 import { useAuth } from '@/contexts/AuthContext';
 import type { Student } from '@/hooks/useStudentStore';
 import { buildStudentsFromClasses } from '@/lib/seat-roster-merge';
-import { zoneAt, zoneCells, zoneContains, validateZones, type SeatZone, type ZoneOrder } from '@/lib/seat-zones';
+import { autoFillZone, zoneAt, zoneCells, zoneContains, validateZones, type SeatZone, type ZoneOrder } from '@/lib/seat-zones';
 import { toast } from 'sonner';
 
 interface ZoneClass { id: string; name: string; collegeName: string; students: Student[] }
@@ -14,14 +14,17 @@ interface Props {
   rows: number; cols: number; doorOnRight: boolean; disabled: Set<string>;
   zones: SeatZone[]; students: Student[]; onChange: (zones: SeatZone[]) => void;
   onArrange: () => void;
+  /** Main-canvas selection: the panel hands the seat chart a controller while canvas mode is on. */
+  onCanvasSelect?: (ctl: CanvasZoneSelect | null) => void;
 }
+export interface CanvasZoneSelect { draft: SeatZone; begin: (r: number, c: number, toggle: boolean) => void; move: (r: number, c: number) => void; end: () => void; exit: () => void }
 const orders: { value: ZoneOrder; label: string }[] = [
   { value: 'horizontal', label: '名单顺序·逐行' }, { value: 'horizontalS', label: '横向蛇形' },
   { value: 'verticalS', label: '纵向蛇形' }, { value: 'studentNo', label: '学号顺序' },
   { value: 'pinyin', label: '姓名拼音' }, { value: 'stroke', label: '姓氏笔画' },
 ];
 
-export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones, students, onChange, onArrange }: Props) {
+export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones, students, onChange, onArrange, onCanvasSelect }: Props) {
   const { user } = useAuth();
   const [classes, setClasses] = useState<ZoneClass[]>([]);
   const [loading, setLoading] = useState(false);
@@ -33,6 +36,7 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
   const [order, setOrder] = useState<ZoneOrder>('horizontal');
   const [bounds, setBounds] = useState({ r1: 1, r2: Math.min(3, rows), c1: 1, c2: cols });
   const [selecting, setSelecting] = useState(false);
+  const [canvasMode, setCanvasMode] = useState(false);
   const [added, setAdded] = useState<string[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
   const startRef = useRef<{ r: number; c: number } | null>(null);
@@ -73,7 +77,7 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
   };
   const capacity = zoneCells(draft, disabled).length;
   const errors = validateZones(zones, rows, cols, disabled);
-  const reset = () => { setEditing(''); setName(''); setClassId(''); setSelecting(false); setBindingChanged(false); setAdded([]); setRemoved([]); };
+  const reset = () => { setEditing(''); setName(''); setClassId(''); setSelecting(false); setCanvasMode(false); setBindingChanged(false); setAdded([]); setRemoved([]); };
   const save = () => {
     // Keep explicitly disambiguated names/metadata already present in this plan.
     const members = draft.students.map(s => {
@@ -100,6 +104,26 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
     setBounds({ r1: Math.min(start.r, r) + 1, r2: Math.max(start.r, r) + 1,
       c1: Math.min(displayCol(start.c), displayCol(c)), c2: Math.max(displayCol(start.c), displayCol(c)) });
   };
+  const fill = () => {
+    const extra = autoFillZone(draft, zones, draft.students.length, rows, cols, disabled);
+    if (!extra.length) { toast.error('附近没有可补足的空闲座位'); return; }
+    setRemoved(prev => prev.filter(k => !extra.includes(k)));
+    setAdded(prev => [...prev, ...extra.filter(k => !prev.includes(k) && !removed.includes(k))]);
+    if (extra.length < draft.students.length - capacity) toast.warning(`仅找到${extra.length}个空闲座位，仍需调整`);
+    else toast.success(`已就近补足${extra.length}座`);
+  };
+  const draftKey = JSON.stringify(draft);
+  useEffect(() => {
+    if (!onCanvasSelect) return;
+    onCanvasSelect(canvasMode ? {
+      draft,
+      begin: (r, c, toggle) => { if (toggle) { toggleCell(r, c); return; } startRef.current = { r, c }; setSelection(r, c); },
+      move: (r, c) => setSelection(r, c),
+      end: () => { startRef.current = null; },
+      exit: () => setCanvasMode(false),
+    } : null);
+  }, [canvasMode, draftKey]);
+  useEffect(() => () => onCanvasSelect?.(null), []);
   return (
     <section aria-label="会场分区" className="my-4 border-y border-border py-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -118,8 +142,10 @@ export default function SeatZonePanel({ rows, cols, doorOnRight, disabled, zones
       </div>
       <div className="flex flex-wrap items-end gap-3">
         {([{ key: 'r1', label: '起始行', max: rows }, { key: 'r2', label: '结束行', max: rows }, { key: 'c1', label: '起始列', max: cols }, { key: 'c2', label: '结束列', max: cols }] as const).map(b => <label key={b.key} className="text-sm space-y-1">{b.label}<Input aria-label={b.label} type="number" min={1} max={b.max} value={bounds[b.key]} onChange={e => setBounds(prev => ({ ...prev, [b.key]: Math.max(1, Math.min(b.max, Math.floor(Number(e.target.value) || 1))) }))} className="w-20" /></label>)}
-        <Button variant={selecting ? 'default' : 'outline'} size="sm" aria-pressed={selecting} onClick={() => setSelecting(!selecting)}><LayoutGrid />框选区域</Button>
+        <Button variant={selecting ? 'default' : 'outline'} size="sm" aria-pressed={selecting} onClick={() => setSelecting(!selecting)}><LayoutGrid />缩略图框选</Button>
+        {onCanvasSelect && <Button variant={canvasMode ? 'default' : 'outline'} size="sm" aria-pressed={canvasMode} onClick={() => setCanvasMode(v => !v)}><LayoutGrid />{canvasMode ? '完成框选' : '在座位图上框选'}</Button>}
         <span className={draft.students.length > capacity ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>{draft.students.length}人 / {capacity}座{draft.students.length > capacity ? ` · 缺${draft.students.length - capacity}座` : ''}</span>
+        {draft.students.length > capacity && <Button variant="outline" size="sm" onClick={fill}>自动补足</Button>}
         <Button onClick={save} disabled={!classId || loading} size="sm">{editing ? <Check /> : <Plus />}{editing ? '保存区域' : '添加区域'}</Button>
         {editing && <Button variant="ghost" size="sm" onClick={reset}><X />取消编辑</Button>}
       </div>

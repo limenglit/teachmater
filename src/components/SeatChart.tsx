@@ -54,9 +54,10 @@ import { diffRoster, applyRosterDiffToNames, findUnseated, fillEmptySeats, descr
 import PendingMembersPanel from '@/components/teamwork/PendingMembersPanel';
 import SeatZonePanel from '@/components/seating/SeatZonePanel';
 import SeatZoneExport from '@/components/seating/SeatZoneExport';
+import type { CanvasZoneSelect } from '@/components/seating/SeatZonePanel';
 const zoneColorVar = (i: number) => `var(--zone-${(i % 6) + 1})`;
 const zoneLetter = (i: number) => String.fromCharCode(65 + (i % 26));
-import { arrangeSeatZones, withSeatIndexZones, zoneAt, zoneCells, type SeatZone } from '@/lib/seat-zones';
+import { arrangeSeatZones, withSeatIndexZones, zoneAt, zoneContains, zoneCells, type SeatZone } from '@/lib/seat-zones';
 
 type SceneType = 'classroom' | 'smartClassroom' | 'conference' | 'concertHall' | 'banquet' | 'computerLab' | 'artStudio' | 'customLayout';
 type SeatMode = 'verticalS' | 'studentNo' | 'horizontalS' | 'groupCol' | 'groupRow' | 'smartCluster' | 'random' | 'exam';
@@ -120,6 +121,7 @@ export default function SeatChart() {
   const [cols, setCols] = useState(8);
   const [seats, setSeats] = useState<(string | null)[][]>([]);
   const [zones, setZones] = useState<SeatZone[]>([]);
+  const [canvasZone, setCanvasZone] = useState<CanvasZoneSelect | null>(null);
   const [focusZoneId, setFocusZoneId] = useState<string | null>(null);
   const [zonesOpen, setZonesOpen] = useState(false);
   const [exportZoneId, setExportZoneId] = useState('');
@@ -1219,10 +1221,11 @@ export default function SeatChart() {
         const seatZone = zoneAt(zones, ri, ci);
         const zoneIdx = seatZone ? zones.indexOf(seatZone) : -1;
         const zoneColor = zoneIdx >= 0 ? zoneColorVar(zoneIdx) : undefined;
+        const inDraft = !!canvasZone && zoneContains(canvasZone.draft, ri, ci);
         const dimmed = !!focusZoneId && zones.some(z => z.id === focusZoneId) && seatZone?.id !== focusZoneId;
 
         elements.push(
-          <div key={`seat-${ri}-${ci}`} draggable={!!name && !isDisabled && !isLocked}
+          <div key={`seat-${ri}-${ci}`} draggable={!canvasZone && !!name && !isDisabled && !isLocked}
             data-seat={`${ri}-${ci}`}
             data-seat-name={name || undefined}
             data-seat-zone={seatZone?.name}
@@ -1234,6 +1237,7 @@ export default function SeatChart() {
             onDrop={e => { clearStudentDropHint(e); if (isDisabled) return; const raw = e.dataTransfer.getData('text/plain'); const studentName = raw.startsWith('student:') ? raw.slice('student:'.length) : e.dataTransfer.getData('application/x-student-name'); if (studentName) { e.preventDefault(); setSeats(prev => { const next = prev.map(row => [...row]); let existingR = -1, existingC = -1; for (let r = 0; r < next.length; r++) { for (let c = 0; c < (next[r]?.length || 0); c++) { if (next[r][c] === studentName) { existingR = r; existingC = c; break; } } if (existingR >= 0) break; } const targetName = next[ri]?.[ci] ?? null; if (existingR >= 0) { next[existingR][existingC] = targetName; } next[ri][ci] = studentName; return next; }); setLeavePool(p => p.filter(x => x.name !== studentName)); setDragFrom(null); setDropTarget(null); return; } const [dragType, dragIndex] = raw.split(':'); const parsedIndex = Number(dragIndex); const currentAisle = draggingAisle ?? draggingAisleRef.current; const isColAisleDrag = currentAisle?.type === 'col' || (dragType === 'col' && Number.isFinite(parsedIndex)); const isAnyAisleDrag = !!currentAisle || dragType === 'col' || dragType === 'row'; if (isColAisleDrag) { const targetIndex = Math.min(ci, cols - 2); handleAisleDropOnGap(e, 'col', targetIndex); return; } if (isAnyAisleDrag) { e.preventDefault(); return; } handleDrop(e, ri, ci); }}
             onDragEnd={handleDragEnd}
             onClick={e => {
+              if (canvasZone) return;
               // Shift+click on a seated student toggles a lock; plain click on an empty seat disables it.
               if (e.shiftKey && name) { toggleLocked(ri, ci); return; }
               if (e.shiftKey && isLocked) { toggleLocked(ri, ci); return; }
@@ -1242,7 +1246,7 @@ export default function SeatChart() {
             onDoubleClick={() => { if (name && !isDisabled) moveToLeavePool(ri, ci, name); }}
             title={isLocked ? '已锁定（Shift+点击解锁，自动排座时保持不动）' : name ? 'Shift+点击锁定该学生位置 · 双击移入请假池' : undefined}
             style={{ gridRow: getVisualRow(ri, rowAisles) + seatAreaStartRow, gridColumn: toGridCol(visualCol), ...(zoneColor && !isDisabled && !isLocked ? { backgroundColor: `hsl(${zoneColor} / ${name ? 0.14 : 0.08})` } : {}), ...(dimmed ? { opacity: 0.25 } : {}) }}
-            className={`relative overflow-hidden w-16 h-12 rounded-lg border text-xs flex items-center justify-center transition-all select-none
+            className={`relative overflow-hidden w-16 h-12 ${inDraft ? 'outline-2 outline-offset-1 outline-primary' : ''} rounded-lg border text-xs flex items-center justify-center transition-all select-none
               ${isDisabled ? 'bg-destructive/10 border-destructive/30 text-destructive cursor-pointer'
                 : isLocked ? `bg-amber-50 dark:bg-amber-950/40 border-amber-400/70 text-foreground shadow-card cursor-not-allowed ring-1 ring-amber-300/60`
                 : name ? `bg-card border-border text-foreground shadow-card cursor-grab active:cursor-grabbing hover:border-primary/40 ${isDragging ? 'opacity-30 scale-90' : ''} ${isOver ? 'ring-2 ring-primary/40 border-primary/40 scale-105' : ''}`
@@ -1355,7 +1359,22 @@ export default function SeatChart() {
     });
 
     return (
-      <div className="inline-grid gap-1.5 relative shrink-0"
+      <div className={`inline-grid gap-1.5 relative shrink-0 ${canvasZone ? 'touch-none select-none cursor-crosshair' : ''}`}
+        onPointerDown={canvasZone ? e => {
+          const el = (e.target as HTMLElement).closest<HTMLElement>('[data-seat]'); if (!el) return;
+          const [r, c] = (el.dataset['seat'] || '').split('-').map(Number);
+          canvasZone.begin(r ?? 0, c ?? 0, e.ctrlKey || e.metaKey);
+          if (!(e.ctrlKey || e.metaKey)) e.currentTarget.setPointerCapture(e.pointerId);
+          e.preventDefault();
+        } : undefined}
+        onPointerMove={canvasZone ? e => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-seat]'); if (!el) return;
+          const [r, c] = (el.dataset['seat'] || '').split('-').map(Number);
+          canvasZone.move(r ?? 0, c ?? 0);
+        } : undefined}
+        onPointerUp={canvasZone ? () => canvasZone.end() : undefined}
+        onPointerCancel={canvasZone ? () => canvasZone.end() : undefined}
         style={{ gridTemplateColumns: `repeat(${totalVisualCols + 1}, 4rem)`, gridTemplateRows: `repeat(${totalVisualRows}, 3rem)` }}>
         {elements}
       </div>
@@ -1827,7 +1846,7 @@ export default function SeatChart() {
               {zones.length > 0 && seats.length > 0 && <SeatZoneExport zones={zones} seats={seats} closed={disabledSeats} rows={rows} cols={cols} doorOnRight={windowOnLeft} title={recordName} students={students} labelMode={indexLabelMode} />}
             </div>
 
-            {zonesOpen && <SeatZonePanel rows={rows} cols={cols} doorOnRight={windowOnLeft} disabled={disabledSeats} zones={zones} students={students} onChange={setZones} onArrange={applyZoneSeating} />}
+            {zonesOpen && <SeatZonePanel rows={rows} cols={cols} doorOnRight={windowOnLeft} disabled={disabledSeats} zones={zones} students={students} onChange={setZones} onArrange={applyZoneSeating} onCanvasSelect={setCanvasZone} />}
 
             {seats.length > 0 && (
               <div className="mb-3 rounded-md border border-border/60 bg-muted/10 px-2 py-2">
@@ -1867,6 +1886,7 @@ export default function SeatChart() {
             )}
 
             {/* 6. 座位可视化与主内容区 */}
+            {canvasZone && <div role="status" className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-2 text-sm text-foreground">正在座位图上框选「{canvasZone.draft.name}」：拖动框选矩形；按住 Ctrl（Mac 按 ⌘）单击增选或移除单个座位 · 已选 {zoneCells(canvasZone.draft, disabledSeats).length} 座<Button size="sm" variant="outline" className="ml-auto" onClick={() => canvasZone.exit()}>完成框选</Button></div>}
             <div ref={printRef}>
               {zones.length > 0 && <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-foreground" data-zone-legend>{zones.map((z, i) => <button type="button" key={z.id} aria-pressed={focusZoneId === z.id} title={focusZoneId === z.id ? '再次点击取消聚焦' : '点击聚焦该区域'} onClick={() => setFocusZoneId(v => v === z.id ? null : z.id)} className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-left transition-colors ${focusZoneId === z.id ? 'border-foreground/40 bg-muted' : 'border-transparent hover:bg-muted/60'} ${focusZoneId && focusZoneId !== z.id ? 'opacity-50' : ''}`}><span aria-hidden="true" className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: `hsl(${zoneColorVar(i)})` }} />{zoneLetter(i)}. {z.name} · {z.className}（第{z.rowStart + 1}–{z.rowEnd + 1}行，第{Math.min(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}–{Math.max(windowOnLeft ? cols - z.colStart : z.colStart + 1, windowOnLeft ? cols - z.colEnd : z.colEnd + 1)}列{z.added?.length ? ` +${z.added.length}座` : ''}{z.removed?.length ? ` −${z.removed.length}座` : ''}）</button>)}</div>}
               <div className="mb-4 flex items-center justify-center gap-3">

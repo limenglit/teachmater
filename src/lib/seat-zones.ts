@@ -128,3 +128,22 @@ export function withSeatIndexZones(entries: SeatIndexEntry[], zones: SeatZone[],
     return zone ? { ...e, label: `${zone.name} · ${e.label || `第${e.row}行第${e.col}列`}` } : e;
   });
 }
+/**
+ * "自动补足": seat keys to add so the zone reaches `needed` open seats, taking the free open
+ * seats (not closed, not in another zone) nearest to the zone's current seats; ties go front row first.
+ */
+export function autoFillZone(zone: SeatZone, others: SeatZone[], needed: number, rows: number, cols: number, closed: ReadonlySet<string>): string[] {
+  const own = zoneCells(zone, closed);
+  const missing = needed - own.length;
+  if (missing <= 0) return [];
+  const base = own.length ? own : [{ r: zone.rowStart, c: zone.colStart }];
+  const candidates: { key: string; d: number; r: number; c: number }[] = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const key = `${r}-${c}`;
+    if (closed.has(key) || zoneContains(zone, r, c) || others.some(o => o.id !== zone.id && zoneContains(o, r, c))) continue;
+    const d = Math.min(...base.map(p => Math.abs(p.r - r) + Math.abs(p.c - c)));
+    candidates.push({ key, d, r, c });
+  }
+  candidates.sort((a, b) => a.d - b.d || a.r - b.r || a.c - b.c);
+  return candidates.slice(0, missing).map(x => x.key);
+}
