@@ -23,6 +23,26 @@ export function studentKey(student: { name: string; studentNumber?: string }): s
   return `${student.name.trim()}#${(student.studentNumber || '').trim()}`;
 }
 
+/** Compare multisets, not IDs/order: imports regenerate IDs and names can repeat. */
+export function classroomDraftRosterMatches(saved: SnapshotStudent[], current: Student[]): boolean {
+  if (saved.length !== current.length) return false;
+  const identity = (student: SnapshotStudent) => JSON.stringify([
+    studentKey(student), student.organization?.trim() ?? '',
+  ]);
+  const counts = new Map<string, number>();
+  saved.forEach(student => {
+    const key = identity(student);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  });
+  for (const student of current) {
+    const key = identity(student);
+    const count = counts.get(key) ?? 0;
+    if (!count) return false;
+    counts.set(key, count - 1);
+  }
+  return true;
+}
+
 export function toSnapshotRoster(students: Student[]): SnapshotStudent[] {
   return students.map(s => ({
     name: s.name,

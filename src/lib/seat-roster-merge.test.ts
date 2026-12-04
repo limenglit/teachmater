@@ -9,10 +9,28 @@ import {
   restoreSeatGrid,
   restoreSeatRosterStudents,
   seatedCheckinNames,
+  classroomDraftRosterMatches,
 } from './seat-roster-merge';
 import type { Student } from '@/hooks/useStudentStore';
 
 const s = (name: string, extra: Partial<Student> = {}): Student => ({ id: name, name, ...extra });
+
+describe('classroom draft roster identity', () => {
+  it('matches reordered imports regardless of regenerated IDs', () => {
+    expect(classroomDraftRosterMatches([s('张三'), s('李四')], [s('李四', { id: 'new-1' }), s('张三', { id: 'new-2' })])).toBe(true);
+  });
+  it('rejects a newly loaded class and an empty workspace', () => {
+    expect(classroomDraftRosterMatches([s('旧班学生')], [s('新班学生')])).toBe(false);
+    expect(classroomDraftRosterMatches([s('旧班学生')], [])).toBe(false);
+  });
+  it('distinguishes same names by student number and class origin', () => {
+    expect(classroomDraftRosterMatches([s('李鹏', { studentNumber: '4042' })], [s('李鹏', { studentNumber: '4025' })])).toBe(false);
+    expect(classroomDraftRosterMatches([s('张三', { organization: '旧班' })], [s('张三', { organization: '新班' })])).toBe(false);
+  });
+  it('counts duplicate identities instead of comparing unique name sets', () => {
+    expect(classroomDraftRosterMatches([s('张三'), s('张三'), s('李四')], [s('张三'), s('李四'), s('李四')])).toBe(false);
+  });
+});
 
 describe('buildStudentsFromClasses', () => {
   const selections = [

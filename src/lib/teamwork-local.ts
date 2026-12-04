@@ -109,6 +109,9 @@ export interface ConferenceRoomHistoryItem {
 
 export interface ClassroomSnapshot {
   zones?: SeatZone[];
+  /** Startup comparison only; explicit history recovery still uses occupied seats. */
+  workspaceRoster?: SnapshotStudent[];
+  zoneRosterNeedsReview?: boolean;
   crossClassSeating?: boolean;
   rows: number;
   cols: number;

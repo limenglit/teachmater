@@ -3,6 +3,10 @@
 - [x] Prevent tall and long formulas from clipping; verify math, physics and chemistry rendering.
 - [x] Run focused regression tests and student answer/review browser checks (9 tests passed; real temporary session submitted and read back; test data deleted).
 
+# Classroom startup roster protection
+- [x] Keep the current workspace roster on automatic draft load; clear conflicting occupants while retaining room structure and zones. Stale zone bindings do not drive the generic auto-seat button after a roster switch.
+- [x] Passed 38 regression tests including explicit history restore, identity conflicts, empty and partially seated rosters. Signed-in browser loaded 60 students from an existing class, retained all identities on seat entry, cleared stale occupants, auto-seated all 60 and preserved seats on re-entry; no cloud rows changed. Browser actions used keyboard activation because the existing sidebar overlapped click targets; pointer layout remains outside this fix.
+
 # Formula puzzle editor
 - [x] Add draggable, sortable formula blocks with editable math and chemistry fields and live preview.
 - [x] Preserve existing templates and direct LaTeX editing; verify assembly, reorder, edit, delete and insertion (9 focused tests passed; real editor drag/reorder/insert verified).

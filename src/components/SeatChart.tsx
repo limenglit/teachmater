@@ -46,7 +46,7 @@ import { saveCloudSeatHistory, fetchCloudSeatHistory, migrateLocalToCloudOnce, d
 import { showStudentDropHint, handleStudentDragLeave, clearStudentDropHint } from '@/lib/student-drop-hint';
 import { deleteSeatHistoryLocal, renameSeatHistoryLocal } from '@/lib/teamwork-local';
 import MultiClassRosterLoader from '@/components/seating/MultiClassRosterLoader';
-import { completeSeatRoster, restoreSeatRosterStudents, restoreSeatGrid, seatedCheckinNames, type SnapshotStudent } from '@/lib/seat-roster-merge';
+import { completeSeatRoster, restoreSeatRosterStudents, restoreSeatGrid, seatedCheckinNames, classroomDraftRosterMatches, toSnapshotRoster, type SnapshotStudent } from '@/lib/seat-roster-merge';
 import { getActiveClassContext, getActiveClassName, setActiveClassContext, ACTIVE_CLASS_CHANGED_EVENT, type ActiveClassContext } from '@/lib/class-context';
 import { withActiveClassContext, filterHistoryByClass, readSnapshotClassContext } from '@/lib/seat-history-class';
 import { seatLabelFontPx } from '@/lib/seat-label-size';
@@ -121,6 +121,7 @@ export default function SeatChart() {
   const [cols, setCols] = useState(8);
   const [seats, setSeats] = useState<(string | null)[][]>([]);
   const [zones, setZones] = useState<SeatZone[]>([]);
+  const [zoneRosterNeedsReview, setZoneRosterNeedsReview] = useState(false);
   const [canvasZone, setCanvasZone] = useState<CanvasZoneSelect | null>(null);
   const [focusZoneId, setFocusZoneId] = useState<string | null>(null);
   const [zonesOpen, setZonesOpen] = useState(false);
@@ -953,6 +954,7 @@ export default function SeatChart() {
 
   const recoverClassroomRoster = (snapshot: ClassroomHistoryItem['snapshot']) => {
     setZones(snapshot.zones || []);
+    setZoneRosterNeedsReview(snapshot.zoneRosterNeedsReview === true);
     setExportZoneId('');
     const roster = completeSeatRoster(snapshot.seats || [], snapshot.roster, students);
     retainedSeatRosterRef.current = roster;
@@ -975,6 +977,8 @@ export default function SeatChart() {
 
   const buildClassroomSnapshot = () => ({
     zones,
+    zoneRosterNeedsReview,
+    workspaceRoster: toSnapshotRoster(students),
     rows,
     cols,
     mode,
@@ -1059,6 +1063,7 @@ export default function SeatChart() {
       cols: nextCols,
       seats: nextSeats,
       roster,
+      workspaceRoster: roster,
     });
     toast.success(t('seat.toolbar.restored'));
   };
@@ -1107,8 +1112,25 @@ export default function SeatChart() {
       return;
     }
 
-    recoverClassroomRoster(snapshot);
-    const nextSeats = restoreSeatGrid(snapshot.seats || [], normalizeClassroomDimension(snapshot.rows), normalizeClassroomDimension(snapshot.cols));
+    // Startup never replaces the workspace. Only an explicit history restore may do so.
+    const savedRoster = snapshot.workspaceRoster ?? completeSeatRoster(snapshot.seats || [], snapshot.roster);
+    const matches = classroomDraftRosterMatches(savedRoster, students);
+    const restoredSeats = restoreSeatGrid(snapshot.seats || [], normalizeClassroomDimension(snapshot.rows), normalizeClassroomDimension(snapshot.cols));
+    const nextSeats = matches ? restoredSeats : restoredSeats.map(row => row.map(() => null));
+    setZones(snapshot.zones || []);
+    // Keep bindings available for deliberate zone seating, but never let the
+    // generic auto-seat button silently revive a previous class after a switch.
+    setZoneRosterNeedsReview(!matches || snapshot.zoneRosterNeedsReview === true);
+    setExportZoneId('');
+    retainedSeatRosterRef.current = matches ? completeSeatRoster(nextSeats, snapshot.roster, students) : [];
+    restoredCrossClassRef.current = matches && snapshot.crossClassSeating === true;
+    syncedRosterRef.current = students.map(student => ({ id: student.id, name: student.name }));
+    setLeavePool([]);
+    setRestoredSeatVersion(version => version + 1);
+    resetCheckinQr();
+    if (!matches && restoredSeats.flat().some(Boolean)) {
+      toast.info('已保留当前名单和教室布局，旧名单座位已清空');
+    }
     const nextRows = nextSeats.length;
     const nextCols = nextSeats[0]?.length ?? 2;
 
@@ -1139,7 +1161,7 @@ export default function SeatChart() {
   useEffect(() => {
     if (!restoredClassroomRef.current) return;
     saveClassroomSnapshot(buildClassroomSnapshot());
-  }, [rows, cols, mode, groupCount, groupSource, smartClusterStrategy, disabledSeats, lockedSeats, examSkipRow, examSkipCol, startFrom, windowOnLeft, colAisles, rowAisles, seats, zones]);
+  }, [rows, cols, mode, groupCount, groupSource, smartClusterStrategy, disabledSeats, lockedSeats, examSkipRow, examSkipCol, startFrom, windowOnLeft, colAisles, rowAisles, seats, zones, students, zoneRosterNeedsReview]);
 
   const applyZoneSeating = () => {
     const result = arrangeSeatZones({ zones, rows, cols, seats, closed: disabledSeats, locked: lockedSeats, doorOnRight: windowOnLeft });
@@ -1154,6 +1176,7 @@ export default function SeatChart() {
     setSeats(result.seats);
     setLeavePool([]);
     setCrossClassSeating(true);
+    setZoneRosterNeedsReview(false);
     setRestoredSeatVersion(v => v + 1);
     resetCheckinQr();
     toast.success(`分区排座完成：${result.seats.flat().filter(Boolean).length}人已就座`);
@@ -1657,7 +1680,7 @@ export default function SeatChart() {
 
             {/* 4. 操作区卡片 */}
             <div className="mb-4 p-4 rounded-xl border border-border/60 bg-muted/10 flex flex-wrap gap-3 items-center">
-              <Button onClick={zones.length ? applyZoneSeating : autoSeat} className="gap-2">
+              <Button onClick={zones.length && !zoneRosterNeedsReview ? applyZoneSeating : autoSeat} className="gap-2">
                 <LayoutGrid className="w-4 h-4" /> {t('seat.autoSeat')}
               </Button>
               <Button
