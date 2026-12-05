@@ -56,3 +56,9 @@
 - [x] Render the college/class directory independently; fetch lightweight counts in the background and full student rows only for the selected class.
 - [x] Keep loading/error/retry states local to the roster, discard late class responses and refresh counts after roster changes; no database/index/cache changes.
 - [x] Passed focused regression tests; signed-in 591px browser showed the directory in 0.53s while count requests were delayed 6s, then loaded the selected class's real 32-student roster with no runtime errors. No cloud rows changed; not published.
+
+# Class student lookup indexes
+- [x] Confirmed only the primary-key index exists; the 655-student class query scans the full table and filters out 10,261 unrelated rows.
+- [x] Applied both requested B-tree indexes and refreshed table statistics; both indexes are valid/ready. No access rules or student rows changed.
+- [x] Identical 655-student query switched from Seq Scan to Bitmap Index Scan on the composite index (5.583ms → 2.324ms, 149 cached blocks → 20 cached/read blocks); class-only query uses the class_id index. Broad reads may still legitimately use sequential scans.
+- [x] Passed 9 regressions; signed-in UI opened directory in 0.948s and loaded the real 655-student class in 0.486s, then read back all 655 students in the workspace without runtime errors. Indexes are live; the preceding frontend change still needs publication.

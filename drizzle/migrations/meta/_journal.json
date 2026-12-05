@@ -71,6 +71,13 @@
       "when": 1796183060641,
       "tag": "0009_ai_quota_total_credits",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796479157527,
+      "tag": "0010_index_class_students_user_class",
+      "breakpoints": true
     }
   ]
 }
