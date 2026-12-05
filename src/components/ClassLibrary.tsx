@@ -43,6 +43,13 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   const [selectedClass, setSelectedClass] = useState<string | null>(null);
   const [expandedColleges, setExpandedColleges] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
+  const [studentCounts, setStudentCounts] = useState<Record<string, number>>({});
+  const [countsReady, setCountsReady] = useState(false);
+  const [countsVersion, setCountsVersion] = useState(0);
+  const [rosterVersion, setRosterVersion] = useState(0);
+  const [loadedRosterKey, setLoadedRosterKey] = useState('');
+  const [rosterError, setRosterError] = useState(false);
+  const [importing, setImporting] = useState(false);
 
   const [newCollegeName, setNewCollegeName] = useState('');
   const [newClassName, setNewClassName] = useState('');
@@ -75,43 +82,100 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
     }
   };
 
+  // Directory rendering never waits for student rows or background counts.
   useEffect(() => {
-    if (!userId) return;
-    loadAll();
+    let cancelled = false;
+    setLoading(true);
+    setColleges([]);
+    setClasses([]);
+    setSelectedCollege(null);
+    setSelectedClass(null);
+    setExpandedColleges(new Set());
+    if (!userId) { setLoading(false); return; }
+    void (async () => {
+      try {
+        const [c1, c2] = await Promise.all([
+          supabase.from('colleges').select('*').eq('user_id', userId).order('sort_order' as never, { ascending: true }).order('name'),
+          supabase.from('classes').select('*').eq('user_id', userId).order('sort_order' as never, { ascending: true }).order('name'),
+        ]);
+        if (c1.error) throw c1.error;
+        if (c2.error) throw c2.error;
+        if (cancelled) return;
+        setColleges((c1.data || []) as College[]);
+        setClasses((c2.data || []) as ClassItem[]);
+      } catch {
+        if (!cancelled) toast({ title: '班级库目录加载失败', variant: 'destructive' });
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [userId]);
 
-  const fetchAllClassStudents = async () => {
-    const all: ClassStudent[] = [];
-    for (let from = 0; ; from += CLASS_STUDENTS_PAGE_SIZE) {
-      const { data, error } = await supabase
-        .from('class_students')
-        .select('*')
-        .order('name')
-        .range(from, from + CLASS_STUDENTS_PAGE_SIZE - 1);
-      if (error) throw error;
-      const page = (data || []) as ClassStudent[];
-      all.push(...page);
-      if (page.length < CLASS_STUDENTS_PAGE_SIZE) break;
-    }
-    return all;
-  };
+  useEffect(() => {
+    let cancelled = false;
+    setCountsReady(false);
+    if (!userId) { setStudentCounts({}); return; }
+    setStudentCounts({});
+    void (async () => {
+      const counts: Record<string, number> = {};
+      try {
+        for (let from = 0; ; from += CLASS_STUDENTS_PAGE_SIZE) {
+          const { data, error } = await supabase.from('class_students')
+            .select('class_id').eq('user_id', userId).order('id')
+            .range(from, from + CLASS_STUDENTS_PAGE_SIZE - 1);
+          if (cancelled) return;
+          if (error) throw error;
+          const page = data || [];
+          for (const row of page) counts[row.class_id] = (counts[row.class_id] || 0) + 1;
+          if (page.length < CLASS_STUDENTS_PAGE_SIZE) break;
+        }
+        if (!cancelled) {
+          setStudentCounts(counts);
+          setCountsReady(true);
+        }
+      } catch {
+        // An unavailable count stays unknown, never an incorrect zero.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [userId, countsVersion]);
 
-  const loadAll = async () => {
-    setLoading(true);
-    try {
-      const [c1, c2, classStudents] = await Promise.all([
-        supabase.from('colleges').select('*').order('sort_order' as never, { ascending: true }).order('name'),
-        supabase.from('classes').select('*').order('sort_order' as never, { ascending: true }).order('name'),
-        fetchAllClassStudents(),
-      ]);
-      if (c1.data) setColleges(c1.data as College[]);
-      if (c2.data) setClasses(c2.data as ClassItem[]);
-      setStudents(classStudents);
-    } catch {
-      toast({ title: '班级库加载失败', variant: 'destructive' });
-    } finally {
-      setLoading(false);
-    }
+  const rosterKey = userId && selectedClass ? `${userId}:${selectedClass}:${rosterVersion}` : '';
+  const rosterReady = Boolean(rosterKey && loadedRosterKey === rosterKey);
+  useEffect(() => {
+    let cancelled = false;
+    setStudents([]);
+    setLoadedRosterKey('');
+    setRosterError(false);
+    if (!userId || !selectedClass) return;
+    void (async () => {
+      try {
+        const all: ClassStudent[] = [];
+        for (let from = 0; ; from += CLASS_STUDENTS_PAGE_SIZE) {
+          const { data, error } = await supabase.from('class_students')
+            .select('id,class_id,name,student_number,user_id')
+            .eq('user_id', userId).eq('class_id', selectedClass)
+            .order('name').order('id').range(from, from + CLASS_STUDENTS_PAGE_SIZE - 1);
+          if (cancelled) return;
+          if (error) throw error;
+          const page = (data || []) as ClassStudent[];
+          all.push(...page);
+          if (page.length < CLASS_STUDENTS_PAGE_SIZE) break;
+        }
+        if (cancelled) return;
+        setStudents(all);
+        setLoadedRosterKey(rosterKey);
+      } catch {
+        if (!cancelled) setRosterError(true);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [userId, selectedClass, rosterKey]);
+
+  const refreshRoster = () => {
+    setRosterVersion(version => version + 1);
+    setCountsVersion(version => version + 1);
   };
 
   const insertClassStudentRows = async (inserts: ClassStudentInsertRow[]) => {
@@ -231,14 +295,15 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   };
 
   const addStudent = async () => {
-    if (!newStudentName.trim() || !selectedClass || !userId) return;
+    if (!newStudentName.trim() || !selectedClass || !userId || !rosterReady) return;
     const { data } = await supabase.from('class_students').insert({ name: newStudentName.trim(), student_number: newStudentNumber.trim(), class_id: selectedClass, user_id: userId }).select().single();
-    if (data) { setStudents(prev => [...prev, data as ClassStudent]); setNewStudentName(''); setNewStudentNumber(''); notifyClassLibraryChanged(); }
+    if (data) { setStudents(prev => [...prev, data as ClassStudent]); setNewStudentName(''); setNewStudentNumber(''); setCountsVersion(v => v + 1); notifyClassLibraryChanged(); }
   };
 
   const deleteStudent = async (id: string) => {
     await supabase.from('class_students').delete().eq('id', id);
     setStudents(prev => prev.filter(s => s.id !== id));
+    setCountsVersion(v => v + 1);
     notifyClassLibraryChanged();
   };
 
@@ -251,7 +316,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   };
 
   const loadToWorkspace = () => {
-    if (!selectedClass) return;
+    if (!selectedClass || !rosterReady) return;
     const classStudents = students.filter(s => s.class_id === selectedClass);
     const selectedClassItem = classes.find(c => c.id === selectedClass);
     if (classStudents.length === 0) {
@@ -325,8 +390,8 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   };
 
   const confirmImport = async () => {
-    if (!userId || !selectedClass || previewData.length === 0) return;
-    setLoading(true);
+    if (!userId || !selectedClass || !rosterReady || importing || previewData.length === 0) return;
+    setImporting(true);
     try {
       if (importMode === 'overwrite') {
         const { error } = await supabase.from('class_students').delete().eq('class_id', selectedClass);
@@ -354,7 +419,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
 
       const inserts = buildClassStudentInserts(effectiveRows, selectedClass, userId);
       await insertClassStudentRows(inserts);
-      await loadAll();
+      refreshRoster();
       notifyClassLibraryChanged();
       setImportOpen(false);
       setPreviewData([]);
@@ -370,12 +435,13 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
       });
     } catch {
       toast({ title: '导入失败', description: '名单未完整写入，请稍后重试', variant: 'destructive' });
-      setLoading(false);
+    } finally {
+      setImporting(false);
     }
   };
 
   const confirmTextImport = async () => {
-    if (!textImportContent.trim() || !selectedClass || !userId) return;
+    if (!textImportContent.trim() || !selectedClass || !userId || !rosterReady || importing) return;
     // 与「学校/导入」一致：保留解析出的学号列，供按学号排座使用。
     const rawEntries = parseStudentsFromText(textImportContent)
       .map(student => ({ name: student.name.trim(), studentNumber: (student.studentNumber || '').trim() }))
@@ -389,7 +455,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
       warnings.push(`已跳过 ${emptyLineCount} 个空行`);
     }
 
-    setLoading(true);
+    setImporting(true);
     try {
       if (textImportMode === 'overwrite') {
         const { error } = await supabase.from('class_students').delete().eq('class_id', selectedClass);
@@ -421,7 +487,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
       }));
 
       await insertClassStudentRows(inserts);
-      await loadAll();
+      refreshRoster();
       notifyClassLibraryChanged();
       setTextImportContent('');
       setTextImportOpen(false);
@@ -434,12 +500,13 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
       toast({ title: t('library.importSuccess'), description: desc });
     } catch {
       toast({ title: '导入失败', description: '名单未完整写入，请稍后重试', variant: 'destructive' });
-      setLoading(false);
+    } finally {
+      setImporting(false);
     }
   };
 
   const exportClassToExcel = () => {
-    if (!selectedClass) return;
+    if (!selectedClass || !rosterReady) return;
     const cls = classes.find(c => c.id === selectedClass);
     const college = cls ? colleges.find(c => c.id === cls.college_id) : null;
     const classStudents = students.filter(s => s.class_id === selectedClass);
@@ -469,7 +536,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   };
 
   const collegeClasses = selectedCollege ? classes.filter(c => c.college_id === selectedCollege) : [];
-  const classStudents = selectedClass ? students.filter(s => s.class_id === selectedClass) : [];
+  const classStudents = selectedClass && rosterReady ? students.filter(s => s.class_id === selectedClass) : [];
   const currentClass = selectedClass ? classes.find(c => c.id === selectedClass) : null;
   const currentCollege = currentClass ? colleges.find(c => c.id === currentClass.college_id) : null;
 
@@ -598,7 +665,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
                         <span className="flex-1 truncate">{cls.name}</span>
                       )}
                       <span className="text-xs text-muted-foreground">
-                        {students.filter(s => s.class_id === cls.id).length}
+                        {selectedClass === cls.id && rosterReady ? classStudents.length : (countsReady ? (studentCounts[cls.id] ?? 0) : '—')}
                       </span>
                       <div className="opacity-0 group-hover:opacity-100 flex gap-0.5">
                         <button onClick={e => { e.stopPropagation(); void pinClass(cls.id); }} title="置顶">
@@ -644,23 +711,25 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
                 <div className="text-xs text-muted-foreground">{currentCollege?.name}</div>
                 <h3 className="text-sm font-semibold text-foreground flex items-center gap-1.5 min-w-0">
                   <GraduationCap className="w-4 h-4" /> {currentClass?.name}
-                  <span className="text-xs font-normal text-muted-foreground">({classStudents.length}{t('random.persons')})</span>
+                  <span className="text-xs font-normal text-muted-foreground">({rosterReady ? classStudents.length : '—'}{t('random.persons')})</span>
                 </h3>
               </div>
               <div className="flex w-full flex-wrap gap-1.5">
-                <Button variant="outline" size="sm" className="h-7 text-xs gap-1 whitespace-nowrap" onClick={() => setTextImportOpen(true)} title={t('library.import')}>
+                <Button variant="outline" size="sm" className="h-7 text-xs gap-1 whitespace-nowrap" disabled={!rosterReady || importing} onClick={() => setTextImportOpen(true)} title={t('library.import')}>
                   <Upload className="w-3 h-3" /> <span className="hidden sm:inline">{t('library.import')}</span>
                 </Button>
-                <Button variant="outline" size="sm" className="h-7 text-xs gap-1 whitespace-nowrap" onClick={loadToWorkspace} title={t('library.loadToList')}>
+                <Button variant="outline" size="sm" className="h-7 text-xs gap-1 whitespace-nowrap" disabled={!rosterReady || importing} onClick={loadToWorkspace} title={t('library.loadToList')}>
                   <ArrowRight className="w-3 h-3" /> <span className="hidden sm:inline">{t('library.loadToList')}</span>
                 </Button>
-                <Button variant="outline" size="sm" className="h-7 text-xs gap-1 whitespace-nowrap" onClick={exportClassToExcel} title={t('library.export')}>
+                <Button variant="outline" size="sm" className="h-7 text-xs gap-1 whitespace-nowrap" disabled={!rosterReady || importing} onClick={exportClassToExcel} title={t('library.export')}>
                   <Download className="w-3 h-3" /> <span className="hidden sm:inline">{t('library.export')}</span>
                 </Button>
               </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-2">
+              {!rosterReady && !rosterError && <div role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />正在加载班级名单…</div>}
+              {rosterError && <div className="flex flex-col items-center gap-2 py-8 text-sm text-muted-foreground"><p>班级名单加载失败</p><Button variant="outline" size="sm" onClick={() => setRosterVersion(v => v + 1)}>重试</Button></div>}
               {classStudents.map(s => (
                 <div key={s.id} className="group flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-muted transition-colors">
                   {editingStudent === s.id ? (
@@ -689,7 +758,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
             <div className="p-3 border-t border-border flex gap-1.5">
               <Input value={newStudentNumber} onChange={e => setNewStudentNumber(e.target.value)} placeholder={t('library.studentNumber')} className="h-7 text-xs w-20" />
               <Input value={newStudentName} onChange={e => setNewStudentName(e.target.value)} onKeyDown={e => e.key === 'Enter' && addStudent()} placeholder={t('library.studentName')} className="h-7 text-xs flex-1" />
-              <Button size="sm" variant="ghost" onClick={addStudent} className="h-7 px-2"><Plus className="w-3 h-3" /></Button>
+              <Button size="sm" variant="ghost" disabled={!rosterReady || importing} onClick={addStudent} className="h-7 px-2"><Plus className="w-3 h-3" /></Button>
             </div>
           </>
         ) : (
@@ -752,7 +821,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
               </label>
             </div>
             <div className="flex gap-2">
-              <Button onClick={confirmImport} className="flex-1">{t('library.confirmImport')}</Button>
+              <Button disabled={!rosterReady || importing} onClick={confirmImport} className="flex-1">{t('library.confirmImport')}</Button>
               <Button variant="outline" onClick={() => setImportOpen(false)}>{t('library.cancel')}</Button>
             </div>
           </div>
@@ -825,7 +894,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setTextImportOpen(false)}>{t('library.cancel')}</Button>
               {importTab === 'paste' ? (
-                <Button onClick={confirmTextImport} className="flex-1">{t('sidebar.importConfirm')}</Button>
+                <Button disabled={!rosterReady || importing} onClick={confirmTextImport} className="flex-1">{t('sidebar.importConfirm')}</Button>
               ) : (
                 <Button onClick={() => fileRef.current?.click()} className="flex-1">
                   <Upload className="w-4 h-4 mr-1.5" /> 选择名单文件

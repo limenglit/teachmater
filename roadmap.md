@@ -51,3 +51,8 @@
 # Zone entrance printing
 - [x] Added zone/class scope, 1–8 rows per A4 landscape page, original seat labels, optional student numbers, combined PDF and independent PDF ZIP downloads; wide charts split only between seats.
 - [x] Passed 36 focused tests and signed-in four-class/55-person workspace downloads: 12-page combined PDF, four independent 3-page PDFs, selected-class 3-page PDF and 8-row single page. Checked rendered pages for clear names, Ctrl-adjusted/closed slots and original coordinates; 886px/390px controls had no horizontal overflow or runtime errors. No cloud data modified; physical printer and real phones unverified.
+
+# Class library progressive loading
+- [x] Render the college/class directory independently; fetch lightweight counts in the background and full student rows only for the selected class.
+- [x] Keep loading/error/retry states local to the roster, discard late class responses and refresh counts after roster changes; no database/index/cache changes.
+- [x] Passed focused regression tests; signed-in 591px browser showed the directory in 0.53s while count requests were delayed 6s, then loaded the selected class's real 32-student roster with no runtime errors. No cloud rows changed; not published.
