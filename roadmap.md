@@ -62,3 +62,8 @@
 - [x] Applied both requested B-tree indexes and refreshed table statistics; both indexes are valid/ready. No access rules or student rows changed.
 - [x] Identical 655-student query switched from Seq Scan to Bitmap Index Scan on the composite index (5.583ms → 2.324ms, 149 cached blocks → 20 cached/read blocks); class-only query uses the class_id index. Broad reads may still legitimately use sequential scans.
 - [x] Passed 9 regressions; signed-in UI opened directory in 0.948s and loaded the real 655-student class in 0.486s, then read back all 655 students in the workspace without runtime errors. Indexes are live; the preceding frontend change still needs publication.
+
+# Class library memory cache
+- [x] Added a per-account, 60-second in-memory cache for the directory, counts and viewed class rosters; fresh entries render without requests, while stale entries remain visible during silent revalidation.
+- [x] Directory edits/reorders and student edits update the cache; imports and count changes invalidate the affected data. Progressive loading, retry and late-response protection remain intact.
+- [x] Passed 9 focused tests covering repeat-open, account isolation, TTL and stale revalidation. Signed-in browser reopened real directory/counts and a 32-student roster with zero repeated requests and no runtime errors; no cloud rows changed. Not published.

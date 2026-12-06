@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ClassLibrary from './ClassLibrary';
+import { CLASS_LIBRARY_CACHE_TTL_MS, clearClassLibraryCache } from '@/lib/class-library-cache';
 
 const mocks = vi.hoisted(() => ({ from: vi.fn(), replaceStudents: vi.fn(), user: { id: 'teacher' } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }));
@@ -22,7 +23,9 @@ let counts: ReturnType<typeof deferred>;
 let rosters: Record<string, ReturnType<typeof deferred>>;
 
 beforeEach(() => {
+  clearClassLibraryCache();
   calls.length = 0;
+  mocks.user.id = 'teacher';
   mocks.replaceStudents.mockReset();
   counts = deferred();
   rosters = { a: deferred(), b: deferred() };
@@ -45,7 +48,11 @@ beforeEach(() => {
     return builder;
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearClassLibraryCache();
+  vi.restoreAllMocks();
+});
 
 async function openClass(id: string) {
   if (!screen.queryByText(`班级${id}`)) fireEvent.click(await screen.findByText('学校'));
@@ -105,5 +112,47 @@ describe('班级库渐进式加载', () => {
     fireEvent.click(await screen.findByRole('button', { name: '重试' }));
     await waitFor(() => expect(calls.filter(q => q.filters['class_id'] === 'a')).toHaveLength(2));
     expect(screen.getByTitle('library.loadToList')).toBeDisabled();
+  });
+
+  it('一分钟内重新打开直接复用目录、人数和已看名单，不重复请求', async () => {
+    const first = render(<ClassLibrary />);
+    await openClass('a');
+    rosters['a']?.resolve(result([{ id: 's1', class_id: 'a', user_id: 'teacher', name: '张三', student_number: '001' }]));
+    await screen.findByText('张三');
+    counts.resolve(result([]));
+    await screen.findByText('0');
+    first.unmount();
+    const requestCount = calls.length;
+
+    render(<ClassLibrary />);
+    expect(screen.getByText('学校')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('学校'));
+    fireEvent.click(screen.getByText('班级a'));
+
+    expect(screen.getByText('张三')).toBeInTheDocument();
+    expect(screen.getByTitle('library.loadToList')).toBeEnabled();
+    expect(calls).toHaveLength(requestCount);
+  });
+
+  it('缓存过期后仍立即显示旧内容，同时在后台刷新目录和名单', async () => {
+    let now = 10_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const first = render(<ClassLibrary />);
+    await openClass('a');
+    rosters['a']?.resolve(result([{ id: 's1', class_id: 'a', user_id: 'teacher', name: '张三', student_number: '001' }]));
+    await screen.findByText('张三');
+    counts.resolve(result([]));
+    await screen.findByText('0');
+    first.unmount();
+
+    now += CLASS_LIBRARY_CACHE_TTL_MS + 1;
+    render(<ClassLibrary />);
+    expect(screen.getByText('学校')).toBeInTheDocument();
+    await waitFor(() => expect(calls.filter(q => q.table === 'colleges')).toHaveLength(2));
+    fireEvent.click(screen.getByText('学校'));
+    fireEvent.click(screen.getByText('班级a'));
+
+    expect(screen.getByText('张三')).toBeInTheDocument();
+    await waitFor(() => expect(calls.filter(q => q.filters['class_id'] === 'a')).toHaveLength(2));
   });
 });

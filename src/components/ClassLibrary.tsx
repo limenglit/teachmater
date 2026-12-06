@@ -19,10 +19,20 @@ import { readSpreadsheetFile, writeExcelFile } from '@/lib/excel-utils';
 import { buildSelectedClassRosterPreview, type ClassRosterPreviewRow } from '@/lib/roster-import';
 import { setActiveClassContext } from '@/lib/class-context';
 import { buildClassStudentInserts, chunkClassStudentInserts, type ClassStudentInsertRow } from '@/lib/class-roster-import';
+import {
+  invalidateClassLibraryCounts,
+  invalidateClassLibraryRoster,
+  isClassLibraryCacheFresh,
+  readClassLibraryCache,
+  removeClassLibraryClass,
+  writeClassLibraryCounts,
+  writeClassLibraryDirectory,
+  writeClassLibraryRoster,
+  type ClassItem,
+  type ClassStudent,
+  type College,
+} from '@/lib/class-library-cache';
 
-interface College { id: string; name: string; user_id: string; sort_order?: number; }
-interface ClassItem { id: string; college_id: string; name: string; user_id: string; sort_order?: number; }
-interface ClassStudent { id: string; class_id: string; name: string; student_number: string; user_id: string; }
 type PreviewRow = ClassRosterPreviewRow;
 
 const CLASS_STUDENTS_PAGE_SIZE = 1000;
@@ -35,16 +45,18 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   const { user } = useAuth();
   const { replaceStudents } = useStudents();
   const { t } = useLanguage();
+  const userId = user?.id;
+  const [initialCache] = useState(() => userId ? readClassLibraryCache(userId) : undefined);
 
-  const [colleges, setColleges] = useState<College[]>([]);
-  const [classes, setClasses] = useState<ClassItem[]>([]);
+  const [colleges, setColleges] = useState<College[]>(() => initialCache?.colleges ?? []);
+  const [classes, setClasses] = useState<ClassItem[]>(() => initialCache?.classes ?? []);
   const [students, setStudents] = useState<ClassStudent[]>([]);
   const [selectedCollege, setSelectedCollege] = useState<string | null>(null);
   const [selectedClass, setSelectedClass] = useState<string | null>(null);
   const [expandedColleges, setExpandedColleges] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(true);
-  const [studentCounts, setStudentCounts] = useState<Record<string, number>>({});
-  const [countsReady, setCountsReady] = useState(false);
+  const [loading, setLoading] = useState(() => !initialCache?.directoryLoadedAt);
+  const [studentCounts, setStudentCounts] = useState<Record<string, number>>(() => initialCache?.studentCounts ?? {});
+  const [countsReady, setCountsReady] = useState(() => initialCache?.countsReady ?? false);
   const [countsVersion, setCountsVersion] = useState(0);
   const [rosterVersion, setRosterVersion] = useState(0);
   const [loadedRosterKey, setLoadedRosterKey] = useState('');
@@ -72,8 +84,6 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   const [textImportMode, setTextImportMode] = useState<'overwrite' | 'append'>('append');
   const [textDedupe, setTextDedupe] = useState(false);
 
-  const userId = user?.id;
-
   const handleIconKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, action?: () => void) => {
     if (!action) return;
     if (event.key === 'Enter' || event.key === ' ') {
@@ -82,16 +92,25 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
     }
   };
 
-  // Directory rendering never waits for student rows or background counts.
+  // Fresh entries render synchronously; stale entries stay visible during silent revalidation.
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setColleges([]);
-    setClasses([]);
+    const cached = userId ? readClassLibraryCache(userId) : undefined;
+    const cachedDirectory = cached?.directoryLoadedAt ? cached : undefined;
     setSelectedCollege(null);
     setSelectedClass(null);
     setExpandedColleges(new Set());
-    if (!userId) { setLoading(false); return; }
+    if (!userId) {
+      setColleges([]);
+      setClasses([]);
+      setLoading(false);
+      return;
+    }
+    setColleges(cachedDirectory?.colleges ?? []);
+    setClasses(cachedDirectory?.classes ?? []);
+    setLoading(!cachedDirectory);
+    if (cachedDirectory && isClassLibraryCacheFresh(cachedDirectory.directoryLoadedAt)) return;
+    const directoryVersion = cachedDirectory?.directoryLoadedAt ?? 0;
     void (async () => {
       try {
         const [c1, c2] = await Promise.all([
@@ -101,10 +120,15 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
         if (c1.error) throw c1.error;
         if (c2.error) throw c2.error;
         if (cancelled) return;
-        setColleges((c1.data || []) as College[]);
-        setClasses((c2.data || []) as ClassItem[]);
+        const currentVersion = readClassLibraryCache(userId)?.directoryLoadedAt ?? 0;
+        if (currentVersion !== directoryVersion) return;
+        const nextColleges = (c1.data || []) as College[];
+        const nextClasses = (c2.data || []) as ClassItem[];
+        writeClassLibraryDirectory(userId, nextColleges, nextClasses);
+        setColleges(nextColleges);
+        setClasses(nextClasses);
       } catch {
-        if (!cancelled) toast({ title: '班级库目录加载失败', variant: 'destructive' });
+        if (!cancelled && !cachedDirectory) toast({ title: '班级库目录加载失败', variant: 'destructive' });
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -114,9 +138,15 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
 
   useEffect(() => {
     let cancelled = false;
-    setCountsReady(false);
-    if (!userId) { setStudentCounts({}); return; }
-    setStudentCounts({});
+    const cached = userId ? readClassLibraryCache(userId) : undefined;
+    if (!userId) {
+      setStudentCounts({});
+      setCountsReady(false);
+      return;
+    }
+    setStudentCounts(cached?.countsReady ? cached.studentCounts : {});
+    setCountsReady(cached?.countsReady ?? false);
+    if (cached?.countsReady && isClassLibraryCacheFresh(cached.countsLoadedAt)) return;
     void (async () => {
       const counts: Record<string, number> = {};
       try {
@@ -131,11 +161,12 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
           if (page.length < CLASS_STUDENTS_PAGE_SIZE) break;
         }
         if (!cancelled) {
+          writeClassLibraryCounts(userId, counts);
           setStudentCounts(counts);
           setCountsReady(true);
         }
       } catch {
-        // An unavailable count stays unknown, never an incorrect zero.
+        // Keep a cached count; without one, an unavailable count stays unknown rather than zero.
       }
     })();
     return () => { cancelled = true; };
@@ -145,10 +176,13 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   const rosterReady = Boolean(rosterKey && loadedRosterKey === rosterKey);
   useEffect(() => {
     let cancelled = false;
-    setStudents([]);
-    setLoadedRosterKey('');
+    const cached = userId && selectedClass ? readClassLibraryCache(userId)?.rosters[selectedClass] : undefined;
+    setStudents(cached?.students ?? []);
+    setLoadedRosterKey(cached ? rosterKey : '');
     setRosterError(false);
     if (!userId || !selectedClass) return;
+    if (cached && isClassLibraryCacheFresh(cached.loadedAt)) return;
+    const cachedRosterVersion = cached?.loadedAt ?? 0;
     void (async () => {
       try {
         const all: ClassStudent[] = [];
@@ -164,6 +198,9 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
           if (page.length < CLASS_STUDENTS_PAGE_SIZE) break;
         }
         if (cancelled) return;
+        const currentRosterVersion = readClassLibraryCache(userId)?.rosters[selectedClass]?.loadedAt ?? 0;
+        if (currentRosterVersion !== cachedRosterVersion) return;
+        writeClassLibraryRoster(userId, selectedClass, all);
         setStudents(all);
         setLoadedRosterKey(rosterKey);
       } catch {
@@ -173,9 +210,20 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
     return () => { cancelled = true; };
   }, [userId, selectedClass, rosterKey]);
 
-  const refreshRoster = () => {
-    setRosterVersion(version => version + 1);
+  const refreshCounts = () => {
+    if (userId) invalidateClassLibraryCounts(userId);
     setCountsVersion(version => version + 1);
+  };
+
+  const refreshRoster = () => {
+    if (userId && selectedClass) invalidateClassLibraryRoster(userId, selectedClass);
+    setRosterVersion(version => version + 1);
+    refreshCounts();
+  };
+
+  const retryRoster = () => {
+    if (userId && selectedClass) invalidateClassLibraryRoster(userId, selectedClass);
+    setRosterVersion(version => version + 1);
   };
 
   const insertClassStudentRows = async (inserts: ClassStudentInsertRow[]) => {
@@ -189,14 +237,26 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
     if (!newCollegeName.trim() || !userId) return;
     const maxOrder = colleges.reduce((m, c) => Math.max(m, c.sort_order ?? 0), 0);
     const { data, error } = await supabase.from('colleges').insert({ name: newCollegeName.trim(), user_id: userId, sort_order: maxOrder + 1 } as never).select().single();
-    if (data) { setColleges(prev => [...prev, data as College]); setNewCollegeName(''); }
+    if (data) {
+      const next = [...colleges, data as College];
+      setColleges(next);
+      writeClassLibraryDirectory(userId, next, classes);
+      setNewCollegeName('');
+    }
     if (error) toast({ title: t('library.addFailed'), variant: 'destructive' });
   };
 
   const deleteCollege = async (id: string) => {
     await supabase.from('colleges').delete().eq('id', id);
-    setColleges(prev => prev.filter(c => c.id !== id));
-    setClasses(prev => prev.filter(c => c.college_id !== id));
+    const nextColleges = colleges.filter(c => c.id !== id);
+    const removedClasses = classes.filter(c => c.college_id === id);
+    const nextClasses = classes.filter(c => c.college_id !== id);
+    setColleges(nextColleges);
+    setClasses(nextClasses);
+    if (userId) {
+      writeClassLibraryDirectory(userId, nextColleges, nextClasses);
+      for (const item of removedClasses) removeClassLibraryClass(userId, item.id);
+    }
     if (selectedCollege === id) { setSelectedCollege(null); setSelectedClass(null); }
     notifyClassLibraryChanged();
   };
@@ -204,7 +264,9 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   const saveCollegeEdit = async (id: string) => {
     if (!editName.trim()) return;
     await supabase.from('colleges').update({ name: editName.trim() }).eq('id', id);
-    setColleges(prev => prev.map(c => c.id === id ? { ...c, name: editName.trim() } : c));
+    const next = colleges.map(c => c.id === id ? { ...c, name: editName.trim() } : c);
+    setColleges(next);
+    if (userId) writeClassLibraryDirectory(userId, next, classes);
     setEditingCollege(null);
   };
 
@@ -212,22 +274,28 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
     if (!newClassName.trim() || !selectedCollege || !userId) return;
     const siblingMax = classes.filter(c => c.college_id === selectedCollege).reduce((m, c) => Math.max(m, c.sort_order ?? 0), 0);
     const { data } = await supabase.from('classes').insert({ name: newClassName.trim(), college_id: selectedCollege, user_id: userId, sort_order: siblingMax + 1 } as never).select().single();
-    if (data) { setClasses(prev => [...prev, data as ClassItem]); setNewClassName(''); notifyClassLibraryChanged(); }
+    if (data) {
+      const next = [...classes, data as ClassItem];
+      setClasses(next);
+      writeClassLibraryDirectory(userId, colleges, next);
+      setNewClassName('');
+      notifyClassLibraryChanged();
+    }
   };
 
   // ===== Reorder helpers (pin-to-top + drag) =====
   const persistCollegeOrder = async (ordered: College[]) => {
     setColleges(ordered);
+    if (userId) writeClassLibraryDirectory(userId, ordered, classes);
     await Promise.all(
       ordered.map((c, idx) => supabase.from('colleges').update({ sort_order: idx + 1 } as never).eq('id', c.id)),
     );
   };
 
   const persistClassOrder = async (collegeId: string, ordered: ClassItem[]) => {
-    setClasses(prev => {
-      const others = prev.filter(c => c.college_id !== collegeId);
-      return [...others, ...ordered];
-    });
+    const next = [...classes.filter(c => c.college_id !== collegeId), ...ordered];
+    setClasses(next);
+    if (userId) writeClassLibraryDirectory(userId, colleges, next);
     await Promise.all(
       ordered.map((c, idx) => supabase.from('classes').update({ sort_order: idx + 1 } as never).eq('id', c.id)),
     );
@@ -280,8 +348,13 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
 
   const deleteClass = async (id: string) => {
     await supabase.from('classes').delete().eq('id', id);
-    setClasses(prev => prev.filter(c => c.id !== id));
+    const next = classes.filter(c => c.id !== id);
+    setClasses(next);
     setStudents(prev => prev.filter(s => s.class_id !== id));
+    if (userId) {
+      writeClassLibraryDirectory(userId, colleges, next);
+      removeClassLibraryClass(userId, id);
+    }
     if (selectedClass === id) setSelectedClass(null);
     notifyClassLibraryChanged();
   };
@@ -289,7 +362,9 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   const saveClassEdit = async (id: string) => {
     if (!editName.trim()) return;
     await supabase.from('classes').update({ name: editName.trim() }).eq('id', id);
-    setClasses(prev => prev.map(c => c.id === id ? { ...c, name: editName.trim() } : c));
+    const next = classes.map(c => c.id === id ? { ...c, name: editName.trim() } : c);
+    setClasses(next);
+    if (userId) writeClassLibraryDirectory(userId, colleges, next);
     setEditingClass(null);
     notifyClassLibraryChanged();
   };
@@ -297,20 +372,32 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
   const addStudent = async () => {
     if (!newStudentName.trim() || !selectedClass || !userId || !rosterReady) return;
     const { data } = await supabase.from('class_students').insert({ name: newStudentName.trim(), student_number: newStudentNumber.trim(), class_id: selectedClass, user_id: userId }).select().single();
-    if (data) { setStudents(prev => [...prev, data as ClassStudent]); setNewStudentName(''); setNewStudentNumber(''); setCountsVersion(v => v + 1); notifyClassLibraryChanged(); }
+    if (data) {
+      const next = [...students, data as ClassStudent];
+      setStudents(next);
+      writeClassLibraryRoster(userId, selectedClass, next);
+      setNewStudentName('');
+      setNewStudentNumber('');
+      refreshCounts();
+      notifyClassLibraryChanged();
+    }
   };
 
   const deleteStudent = async (id: string) => {
     await supabase.from('class_students').delete().eq('id', id);
-    setStudents(prev => prev.filter(s => s.id !== id));
-    setCountsVersion(v => v + 1);
+    const next = students.filter(s => s.id !== id);
+    setStudents(next);
+    if (userId && selectedClass) writeClassLibraryRoster(userId, selectedClass, next);
+    refreshCounts();
     notifyClassLibraryChanged();
   };
 
   const saveStudentEdit = async (id: string) => {
     if (!editName.trim()) return;
     await supabase.from('class_students').update({ name: editName.trim() }).eq('id', id);
-    setStudents(prev => prev.map(s => s.id === id ? { ...s, name: editName.trim() } : s));
+    const next = students.map(s => s.id === id ? { ...s, name: editName.trim() } : s);
+    setStudents(next);
+    if (userId && selectedClass) writeClassLibraryRoster(userId, selectedClass, next);
     setEditingStudent(null);
     notifyClassLibraryChanged();
   };
@@ -729,7 +816,7 @@ export default function ClassLibrary({ onBackToList }: ClassLibraryProps) {
 
             <div className="flex-1 overflow-y-auto p-2">
               {!rosterReady && !rosterError && <div role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />正在加载班级名单…</div>}
-              {rosterError && <div className="flex flex-col items-center gap-2 py-8 text-sm text-muted-foreground"><p>班级名单加载失败</p><Button variant="outline" size="sm" onClick={() => setRosterVersion(v => v + 1)}>重试</Button></div>}
+              {rosterError && <div className="flex flex-col items-center gap-2 py-8 text-sm text-muted-foreground"><p>{rosterReady ? '名单刷新失败，当前显示已缓存名单' : '班级名单加载失败'}</p><Button variant="outline" size="sm" onClick={retryRoster}>重试</Button></div>}
               {classStudents.map(s => (
                 <div key={s.id} className="group flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-muted transition-colors">
                   {editingStudent === s.id ? (
