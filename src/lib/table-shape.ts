@@ -31,7 +31,12 @@ export interface TableGeometry {
   /** Half extents (from centre) covered by seats, used for layout spacing. */
   extentX: number;
   extentY: number;
+  /** Seat marker shape; capsules keep CJK names legible on crowded square tables. */
+  seat?: { kind: 'capsule'; w: number; h: number };
 }
+
+/** Capsule seat size for 8-seat square tables (reference space). */
+export const SQUARE8_CAPSULE = { w: 36, h: 20 } as const;
 
 const along = (from: [number, number], to: [number, number], n: number) =>
   Array.from({ length: Math.max(0, Math.floor(n)) }, (_, i) => {
@@ -74,8 +79,29 @@ export function getTableGeometry(
   }
 
   if (shape === 'square') {
-    const half = 32;
     const s = options.squareSidePeople === 1 ? 1 : 2;
+    if (s === 2) {
+      // 8 seats: wider body + capsule seats spaced 40px apart so 2–4 character
+      // names render at 10–12px without squashing glyphs.
+      const half = 46;
+      const off = 20;
+      const topY = half + 4 + SQUARE8_CAPSULE.h / 2;
+      const sideX = half + 2 + SQUARE8_CAPSULE.w / 2;
+      const positions = [
+        { x: cx - off, y: cy - topY }, { x: cx + off, y: cy - topY },
+        { x: cx + sideX, y: cy - off }, { x: cx + sideX, y: cy + off },
+        { x: cx + off, y: cy + topY }, { x: cx - off, y: cy + topY },
+        { x: cx - sideX, y: cy + off }, { x: cx - sideX, y: cy - off },
+      ];
+      return {
+        positions,
+        body: { kind: 'rect', x: cx - half, y: cy - half, w: half * 2, h: half * 2 },
+        extentX: sideX + SQUARE8_CAPSULE.w / 2,
+        extentY: topY + SQUARE8_CAPSULE.h / 2,
+        seat: { kind: 'capsule', ...SQUARE8_CAPSULE },
+      };
+    }
+    const half = 32;
     const positions = [
       ...along([cx - half, cy - half - seatOffset], [cx + half, cy - half - seatOffset], s),
       ...along([cx + half + seatOffset, cy - half], [cx + half + seatOffset, cy + half], s),

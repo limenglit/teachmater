@@ -106,6 +106,7 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
           },
       extentX: geo.extentX * geometryScale,
       extentY: geo.extentY * geometryScale,
+      capsule: geo.seat ? { w: geo.seat.w * geometryScale, h: geo.seat.h * geometryScale } : null,
     };
   }, [shape, options, geometryScale]);
 
@@ -303,8 +304,20 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
                     const seatName = people[si] || '';
                     const isMine = ti === myPos.table && si === myPos.seat;
                     const isFriend = isFriendSeat(seatName);
+                    const cap = geometry.capsule;
+                    const capUnits = Array.from(seatName).reduce((w, ch) => w + (/[\u4e00-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
+                    const capFont = cap ? Math.max(5.5, Math.min(cap.h * 0.6, (cap.w - 3) / Math.max(1, capUnits))) : 0;
                     return (
                       <g key={si}>
+{cap ? (
+                        <rect x={sx - cap.w / 2} y={sy - cap.h / 2} width={cap.w} height={cap.h} rx={cap.h / 2}
+                          className={isMine
+                            ? 'fill-primary stroke-primary'
+                            : isFriend ? 'fill-accent stroke-primary/70'
+                            : isMyTable && seatName ? 'fill-card stroke-primary/40'
+                            : seatName ? 'fill-card stroke-border' : 'fill-muted/30 stroke-border/30'}
+                          strokeWidth={isMine ? 2.5 : isFriend ? 2 : 1.2} />
+                        ) : (
                         <circle cx={sx} cy={sy} r={seatRadius}
                           className={isMine
                             ? 'fill-primary stroke-primary'
@@ -312,16 +325,18 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
                             : isMyTable && seatName ? 'fill-card stroke-primary/40'
                             : seatName ? 'fill-card stroke-border' : 'fill-muted/30 stroke-border/30'}
                           strokeWidth={isMine ? 2.5 : isFriend ? 2 : 1.2} />
+                        )}
                         {isMine && (
-                          <circle cx={sx} cy={sy - seatRadius - 4} r={3} className="fill-primary">
+                          <circle cx={sx} cy={sy - (cap ? cap.h / 2 : seatRadius) - 4} r={3} className="fill-primary">
                             <animate attributeName="r" values="2;4;2" dur="1.2s" repeatCount="indefinite" />
                           </circle>
                         )}
                         {seatName && (
                           <text x={sx} y={sy + 1} textAnchor="middle" dominantBaseline="middle"
-                            textLength={seatName.length >= 5 ? 20 : undefined}
-                            lengthAdjust={seatName.length >= 5 ? 'spacingAndGlyphs' : undefined}
-                            className={`${seatName.length >= 5 ? 'text-[6px]' : seatName.length >= 4 ? 'text-[7px]' : 'text-[8.5px]'} pointer-events-none ${isMine ? 'fill-primary-foreground font-bold' : isFriend ? 'fill-foreground font-bold' : 'fill-foreground'}`}>
+                            textLength={!cap && seatName.length >= 5 ? 20 : undefined}
+                            lengthAdjust={!cap && seatName.length >= 5 ? 'spacingAndGlyphs' : undefined}
+                            style={cap ? { fontSize: capFont } : undefined}
+                            className={`${cap ? '' : seatName.length >= 5 ? 'text-[6px]' : seatName.length >= 4 ? 'text-[7px]' : 'text-[8.5px]'} pointer-events-none ${isMine ? 'fill-primary-foreground font-bold' : isFriend ? 'fill-foreground font-bold' : 'fill-foreground'}`}>
                             {seatName}
                           </text>
                         )}

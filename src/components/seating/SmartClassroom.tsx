@@ -57,7 +57,7 @@ function getSeatPositions(
   sidePeople: 1 | 2,
   customLong = 3,
   customShort = 2,
-): { positions: { x: number; y: number }[]; body: { x: number; y: number; w: number; h: number } } {
+): { positions: { x: number; y: number }[]; body: { x: number; y: number; w: number; h: number }; seat?: { w: number; h: number } } {
   const geo = getTableGeometry(shape, cx, cy, {
     seatsPerTable: 0,
     squareSidePeople: sidePeople,
@@ -67,7 +67,7 @@ function getSeatPositions(
   const body = geo.body.kind === 'rect'
     ? { x: geo.body.x, y: geo.body.y, w: geo.body.w, h: geo.body.h }
     : { x: cx - geo.body.r, y: cy - geo.body.r, w: geo.body.r * 2, h: geo.body.r * 2 };
-  return { positions: geo.positions, body };
+  return geo.seat ? { positions: geo.positions, body, seat: { w: geo.seat.w, h: geo.seat.h } } : { positions: geo.positions, body };
 }
 
 /** Return the minimum horizontal/vertical gap (in px) between adjacent tables
@@ -87,6 +87,11 @@ function getMinTableGaps(
   if (shape === 'round') {
     // seats sit on r=52 with radius 16 → extent ≈ 68 from centre, fits in 80.
     return { col: base + 8, row: base + 8 };
+  }
+  if (shape === 'square' && squareSidePeople === 2) {
+    // capsule seats: extentX 84, extentY 74 from centre (tile half = 80)
+    const g = Math.max(base + 8, (84 - 80) * 2 + breathing + 8);
+    return { col: g, row: g };
   }
   if (shape === 'square') {
     const halfBody = 32;
@@ -885,6 +890,7 @@ export default function SmartClassroom({
     // Compute seat centres and (for square/rect) the table body rect.
     let seatCentres: { x: number; y: number }[];
     let bodyRect: { x: number; y: number; w: number; h: number } | null = null;
+    let capsule: { w: number; h: number } | null = null;
     if (tableShape === 'round') {
       seatCentres = Array.from({ length: totalSlots }, (_, i) => {
         const angle = (2 * Math.PI * i) / totalSlots - Math.PI / 2;
@@ -894,6 +900,7 @@ export default function SmartClassroom({
       const g = getSeatPositions(tableShape, cx, cy, squareSidePeople, customLongPeople, customShortPeople);
       seatCentres = g.positions;
       bodyRect = g.body;
+      capsule = g.seat ?? null;
     }
 
     // Auto-size seats so adjacent circles never overlap, and scale the name
@@ -910,7 +917,12 @@ export default function SmartClassroom({
     if (!Number.isFinite(minSeatDist)) minSeatDist = 40;
     const seatRadius = Math.max(9, Math.min(18, Math.floor(minSeatDist / 2 - 2)));
     const nameFontSize = Math.max(8, Math.min(13, Math.round(seatRadius * 0.9)));
-    const nameMaxWidth = (seatRadius - 1) * 2;
+    const nameMaxWidth = capsule ? capsule.w - 4 : (seatRadius - 1) * 2;
+    const capsuleFont = (name: string) => {
+      const units = Array.from(name).reduce((w, ch) => w + (/[\u4e00-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
+      const preferred = units <= 2 ? 12 : units <= 3 ? 11 : 10;
+      return Math.max(8, Math.min(preferred, Math.floor((nameMaxWidth / Math.max(1, units)) * 10) / 10));
+    };
 
     return (
       <div
@@ -919,7 +931,7 @@ export default function SmartClassroom({
         style={{ transform: `translate(${pos.x}px,${pos.y}px)` }}
         onMouseDown={e => startTableDrag(e, tableIndex)}
       >
-        <svg width={160} height={160} viewBox="0 0 160 160" className="font-sans" style={{ fontFamily: 'var(--font-family)' }}>
+        <svg width={160} height={160} viewBox="0 0 160 160" overflow="visible" className="font-sans" style={{ fontFamily: 'var(--font-family)', overflow: 'visible' }}>
           <g
             onMouseDown={e => {
               e.preventDefault();
@@ -990,6 +1002,20 @@ export default function SmartClassroom({
                 onClick={() => { if (!name && !isReservedTable) toggleSeatOpen(tableIndex, i); }}
                 onDoubleClick={(e) => { e.stopPropagation(); if (name && !isReservedTable) moveToLeave(tableIndex, i, name); }}
               >
+{capsule ? (
+                <rect
+                  x={sx - capsule.w / 2} y={sy - capsule.h / 2} width={capsule.w} height={capsule.h} rx={capsule.h / 2} ry={capsule.h / 2}
+                  className={
+                    isReservedTable ? 'fill-amber-50 stroke-amber-200' :
+                    isClosed ? 'fill-muted stroke-destructive/60' :
+                    isDragging ? 'fill-primary/20 stroke-primary' :
+                    isOver ? 'fill-accent stroke-primary' :
+                    name ? 'fill-card stroke-border hover:stroke-primary/50' : 'fill-muted/50 stroke-border/50'
+                  }
+                  strokeWidth={isOver ? 2.5 : 1.5}
+                  style={{ transition: 'all 0.15s' }}
+                />
+                ) : (
                 <circle
                   cx={sx} cy={sy} r={seatRadius}
                   className={
@@ -1002,6 +1028,7 @@ export default function SmartClassroom({
                   strokeWidth={isOver ? 2.5 : 1.5}
                   style={{ transition: 'all 0.15s' }}
                 />
+                )}
                 {isClosed && (
                   <text x={sx} y={sy + 1} textAnchor="middle" dominantBaseline="middle" className="fill-destructive pointer-events-none" style={{ fontSize: nameFontSize }}>
                     {t('seat.editor.common.off')}
@@ -1010,8 +1037,9 @@ export default function SmartClassroom({
                 {name && !isDragging && (() => {
                   // Estimate CJK/latin width and shrink font if the name is too long
                   // to fit inside the (auto-sized) seat circle.
-                  const est = Array.from(name).reduce((w, ch) => w + (/[\u4e00-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0) * nameFontSize;
-                  const fits = est <= nameMaxWidth;
+                  const fontSize = capsule ? capsuleFont(name) : nameFontSize;
+                  const est = Array.from(name).reduce((w, ch) => w + (/[\u4e00-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0) * fontSize;
+                  const fits = est <= nameMaxWidth + 0.5;
                   return (
                     <text
                       x={sx}
@@ -1019,7 +1047,7 @@ export default function SmartClassroom({
                       textAnchor="middle"
                       dominantBaseline="middle"
                       className="fill-foreground pointer-events-none"
-                      style={{ fill: getNameColor(name), fontSize: nameFontSize }}
+                      style={{ fill: getNameColor(name), fontSize, fontWeight: capsule ? 500 : undefined }}
                       {...(fits ? {} : { textLength: nameMaxWidth, lengthAdjust: 'spacingAndGlyphs' as const })}
                     >
                       {name}
