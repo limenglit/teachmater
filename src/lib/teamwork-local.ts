@@ -1,5 +1,6 @@
 import type { SnapshotStudent } from '@/lib/seat-roster-merge';
 import type { SeatZone } from '@/lib/seat-zones';
+import type { SmartExtraSeatAssignment } from '@/lib/smart-extra-seats';
 export interface PersistedGroupMember {
   id: string;
   name: string;
@@ -47,6 +48,8 @@ export interface SmartClassroomSnapshot {
   customLongPeople?: number;
   /** People per short side (left/right) for custom rectangular tables. */
   customShortPeople?: number;
+  /** Independent chairs along the left/right walls and behind the tables. */
+  extraSeats?: SmartExtraSeatAssignment;
   updatedAt: string;
 }
 

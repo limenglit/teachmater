@@ -1,3 +1,9 @@
+# Smart classroom independent extra chairs
+- [x] Add configurable left/right/rear independent chairs with door/window clearance, auto overflow seating and one-click capacity completion.
+- [x] Support table ↔ extra-chair dragging, sidebar drops, closing and leave-pool restore; persist snapshots and history.
+- [x] Include extra chairs in PNG/PDF indexes, check-in coverage, student navigation labels/maps and speech.
+- [x] Passed 54 focused tests and typecheck; signed-in browser seated 20 people into 2 tables + 8 extra chairs, dragged across zones, saved/restored history and downloaded clear PNG/2-page PDF. A 390px signed-out phone checked in a right-wing student and showed the correct highlight/navigation/speech control. Temporary histories/sessions were deleted; real phones and a separate narrow-screen close/leave-pool interaction script remain unverified.
+
 # Student formula rendering
 - [x] Render formulas throughout student questions, options, submitted answers, reference answers and practice feedback.
 - [x] Prevent tall and long formulas from clipping; verify math, physics and chemistry rendering.

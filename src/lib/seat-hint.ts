@@ -1,6 +1,7 @@
 import { classroomDoorOnRight, formatClassroomSeatLabel, normalizeSeatLabelMode } from '@/lib/seat-number';
 
 import { normalizeStudentName } from '@/lib/student-name';
+import { findSmartExtraSeat, smartExtraSeatLabel } from '@/lib/smart-extra-seats';
 export { normalizeStudentName };
 
 export const isSameStudentName = (left: unknown, right: string) => {
@@ -38,6 +39,10 @@ export const buildSeatHint = (
       for (let s = 0; s < tables[t].length; s++) {
         if (isSameStudentName(tables[t][s], studentName)) return `第${t + 1}桌第${s + 1}号座`;
       }
+    }
+    if (sceneType === 'smartClassroom') {
+      const extra = findSmartExtraSeat(sceneConfig?.extraSeats, studentName);
+      if (extra) return smartExtraSeatLabel(extra.side, extra.index);
     }
     return null;
   }

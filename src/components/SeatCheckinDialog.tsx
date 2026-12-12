@@ -89,6 +89,8 @@ interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   seatData: unknown;
+  /** Optional full seat shape for coverage when visual seatData is split into tables and extra chairs. */
+  seatCoverageData?: unknown;
   studentNames: string[];
   seatAssignmentReady?: boolean;
   /** Unified human-readable reason (ready or not) surfaced from evaluateSeatCheckinReadiness. */
@@ -366,6 +368,7 @@ export default function SeatCheckinDialog({
   open,
   onOpenChange,
   seatData,
+  seatCoverageData,
   studentNames,
   seatAssignmentReady,
   seatReadinessReason,
@@ -526,12 +529,13 @@ export default function SeatCheckinDialog({
 
   const qrPreviewRef = useRef<HTMLDivElement>(null);
 
-  const coverage = useMemo(() => analyzeSeatCheckinCoverage(seatData, studentNames), [seatData, studentNames]);
+  const coverageSeatData = seatCoverageData ?? seatData;
+  const coverage = useMemo(() => analyzeSeatCheckinCoverage(coverageSeatData, studentNames), [coverageSeatData, studentNames]);
 
   const seatAssignmentComplete = useMemo(
     () =>
-      typeof seatAssignmentReady === "boolean" ? seatAssignmentReady : isSeatAssignmentComplete(seatData, studentNames),
-    [seatAssignmentReady, seatData, studentNames],
+      typeof seatAssignmentReady === "boolean" ? seatAssignmentReady : isSeatAssignmentComplete(coverageSeatData, studentNames),
+    [seatAssignmentReady, coverageSeatData, studentNames],
   );
 
   const refreshHistory = async () => {

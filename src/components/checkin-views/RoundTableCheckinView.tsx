@@ -1,11 +1,13 @@
 import { useMemo } from 'react';
-import { Navigation } from 'lucide-react';
+import { Navigation, Volume2 } from 'lucide-react';
 import { useAutoCenterMySeat } from './useAutoCenterMySeat';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { usePinchZoom } from './usePinchZoom';
 import ZoomIndicator from './ZoomIndicator';
 import { useLanguage, tFormat } from '@/contexts/language-core';
 import { getTableGeometry, readTableShapeConfig, REFERENCE_ROUND_ORBIT } from '@/lib/table-shape';
+import { findSmartExtraSeat, normalizeSmartExtraSeats, type SmartExtraSeatSide } from '@/lib/smart-extra-seats';
+import { speak, unlockSpeech } from '@/lib/speech';
 
 interface Props {
   seatData: unknown;
@@ -39,8 +41,9 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
   const isFriendSeat = (n?: string | null) =>
     !!friendName && !!n && normalizeStudentName(n) === normalizeStudentName(friendName)
       && normalizeStudentName(n) !== normalizeStudentName(studentName);
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const tables = seatData as string[][];
+  const extraSeats = useMemo(() => normalizeSmartExtraSeats(sceneConfig.extraSeats), [sceneConfig.extraSeats]);
   const seatsPerTable = (sceneConfig.seatsPerTable as number) || tables[0]?.length || 6;
   const tableCols = (sceneConfig.tableCols as number) || Math.ceil(Math.sqrt(tables.length));
   const tableRows = Math.ceil(tables.length / tableCols);
@@ -54,6 +57,10 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
     }
     return null;
   }, [tables, studentName]);
+  const myExtraPos = useMemo(
+    () => sceneType === 'smartClassroom' ? findSmartExtraSeat(extraSeats, studentName) : null,
+    [sceneType, extraSeats, studentName],
+  );
 
   const roomW = sceneConfig.roomWidth as number | undefined;
   const roomH = sceneConfig.roomHeight as number | undefined;
@@ -129,14 +136,18 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
   const aisleGap = isMobile ? 26 : 36;
   const cellW = geometry.extentX * 2 + seatRadius * 2 + aisleGap;
   const cellH = geometry.extentY * 2 + seatRadius * 2 + aisleGap;
-  const innerLeft = aisleGap;
+  const leftWing = extraSeats.left.length > 0 ? 42 : 0;
+  const rightWing = extraSeats.right.length > 0 ? 42 : 0;
+  const rearWing = extraSeats.rear.length > 0 ? 50 : 0;
+  const innerLeft = aisleGap + leftWing;
   const innerTop = aisleGap;
   const innerRight = innerLeft + tableCols * cellW;
-  const innerBottom = innerTop + tableRows * cellH;
+  const tableGridBottom = innerTop + tableRows * cellH;
+  const innerBottom = Math.max(tableGridBottom, innerTop + Math.max(extraSeats.left.length, extraSeats.right.length) * 34);
 
   const outsideMargin = 40;
-  const svgW = innerRight + aisleGap + outsideMargin * 2;
-  const svgH = innerBottom + aisleGap + outsideMargin * 2;
+  const svgW = innerRight + aisleGap + rightWing + outsideMargin * 2;
+  const svgH = innerBottom + aisleGap + rearWing + outsideMargin * 2;
 
   const tableCenter = (tIdx: number) => {
     const r = Math.floor(tIdx / tableCols);
@@ -146,14 +157,29 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
       y: outsideMargin + innerTop + r * cellH + cellH / 2,
     };
   };
+  const extraCenter = (side: SmartExtraSeatSide, index: number) => {
+    if (side === 'rear') {
+      const gap = 32;
+      return {
+        x: outsideMargin + (innerLeft + innerRight) / 2 + (index - (extraSeats.rear.length - 1) / 2) * gap,
+        y: outsideMargin + innerBottom + aisleGap + rearWing / 2,
+      };
+    }
+    return {
+      x: side === 'left'
+        ? outsideMargin + leftWing / 2
+        : outsideMargin + innerRight + aisleGap + rightWing / 2,
+      y: outsideMargin + innerTop + 17 + index * 34,
+    };
+  };
 
-  const seatContainerRef = useAutoCenterMySeat([studentName, myPos?.table, myPos?.seat, recenterSignal]);
+  const seatContainerRef = useAutoCenterMySeat([studentName, myPos?.table, myPos?.seat, myExtraPos?.side, myExtraPos?.index, recenterSignal]);
 
-  if (!myPos) return <p className="text-center text-muted-foreground">{t('seat.nav.notFound')}</p>;
+  if (!myPos && !myExtraPos) return <p className="text-center text-muted-foreground">{t('seat.nav.notFound')}</p>;
 
-  const myCenter = tableCenter(myPos.table);
-  const myRow = Math.floor(myPos.table / tableCols);
-  const myCol = myPos.table % tableCols;
+  const myCenter = myExtraPos ? extraCenter(myExtraPos.side, myExtraPos.index) : tableCenter(myPos!.table);
+  const myRow = myPos ? Math.floor(myPos.table / tableCols) : 0;
+  const myCol = myPos ? myPos.table % tableCols : 0;
 
   const doorAnchor = (side: DoorSide) => {
     switch (side) {
@@ -177,6 +203,20 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
   const buildPath = (side: DoorSide) => {
     const anchor = doorAnchor(side);
     const points: { x: number; y: number }[] = [anchor];
+    if (myExtraPos) {
+      if (side === 'top' || side === 'bottom') {
+        const aisleY = side === 'top'
+          ? outsideMargin + innerTop - aisleGap / 2
+          : outsideMargin + innerBottom + aisleGap / 2;
+        points.push({ x: anchor.x, y: aisleY }, { x: myCenter.x, y: aisleY }, myCenter);
+      } else {
+        const aisleX = side === 'left'
+          ? outsideMargin - 4
+          : outsideMargin + innerRight + aisleGap + rightWing + 4;
+        points.push({ x: aisleX, y: anchor.y }, { x: aisleX, y: myCenter.y }, myCenter);
+      }
+      return points;
+    }
     const aisleColX = outsideMargin + innerLeft + myCol * cellW - aisleGap / 2;
     const aisleRowY = outsideMargin + innerTop + myRow * cellH - aisleGap / 2;
     if (side === 'top' || side === 'bottom') {
@@ -208,15 +248,34 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
     left: t('seat.nav.sideLeft'),
     right: t('seat.nav.sideRight'),
   };
+  const extraSideText = (side: SmartExtraSeatSide) => side === 'left'
+    ? t('seat.nav.extraLeft')
+    : side === 'right' ? t('seat.nav.extraRight') : t('seat.nav.extraRear');
+  const positionText = myExtraPos
+    ? tFormat(t('seat.nav.extraPosition'), extraSideText(myExtraPos.side), myExtraPos.index + 1)
+    : tFormat(t('seat.nav.posTableSeat'), myPos!.table + 1, myPos!.seat + 1);
   const dirHint = activeDoor
-    ? tFormat(t('seat.nav.roundTableEnter'), activeDoor.label, sideText[activeDoor.side], myPos.table + 1)
+    ? myExtraPos
+      ? tFormat(t('seat.nav.extraEnter'), activeDoor.label, sideText[activeDoor.side], extraSideText(myExtraPos.side), myExtraPos.index + 1)
+      : tFormat(t('seat.nav.roundTableEnter'), activeDoor.label, sideText[activeDoor.side], myPos!.table + 1)
     : '';
 
   return (
     <>
       <p className="text-sm text-muted-foreground text-center leading-relaxed px-2">
         {tFormat(t('seat.nav.youAtPosition'), studentName)}{' '}
-        <strong>{tFormat(t('seat.nav.posTableSeat'), myPos.table + 1, myPos.seat + 1)}</strong>
+        <strong>{positionText}</strong>{' '}
+        <button
+          type="button"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-primary align-middle"
+          aria-label={t('seat.nav.speakSeat')}
+          onClick={() => {
+            unlockSpeech();
+            speak(`${studentName}，${positionText}`, lang === 'zh' ? 'zh-CN' : lang);
+          }}
+        >
+          <Volume2 className="h-4 w-4" />
+        </button>
       </p>
       <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-4 text-xs text-muted-foreground">
         <span className="flex items-center gap-1"><span className="w-4 h-3 rounded bg-primary inline-block" /> {t('seat.nav.mySeat')}</span>
@@ -280,7 +339,7 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
 
             {tables.map((people, ti) => {
               const center = tableCenter(ti);
-              const isMyTable = ti === myPos.table;
+              const isMyTable = myPos?.table === ti;
               const tableFill = isMyTable ? 'fill-primary/15 stroke-primary/60' : 'fill-primary/5 stroke-primary/25';
               return (
                 <g key={`tbl-${ti}`} data-my-seat={isMyTable ? 'true' : undefined}>
@@ -302,7 +361,7 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
                     const sx = center.x + offset.x;
                     const sy = center.y + offset.y;
                     const seatName = people[si] || '';
-                    const isMine = ti === myPos.table && si === myPos.seat;
+                    const isMine = myPos?.table === ti && myPos.seat === si;
                     const isFriend = isFriendSeat(seatName);
                     const cap = geometry.capsule;
                     const capUnits = Array.from(seatName).reduce((w, ch) => w + (/[\u4e00-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
@@ -346,13 +405,47 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
                 </g>
               );
             })}
+
+            {(['left', 'right', 'rear'] as const).flatMap(side => extraSeats[side].map((seatName, index) => {
+              const center = extraCenter(side, index);
+              const isMine = myExtraPos?.side === side && myExtraPos.index === index;
+              const isFriend = isFriendSeat(seatName);
+              const width = isMobile ? 30 : 38;
+              const height = isMobile ? 18 : 20;
+              const units = Array.from(seatName).reduce((w, ch) => w + (/[\u4e00-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
+              const fontSize = Math.max(5.5, Math.min(isMobile ? 8 : 9.5, (width - 4) / Math.max(1, units)));
+              return (
+                <g key={`extra-${side}-${index}`} data-my-seat={isMine ? 'true' : undefined}>
+                  <path d={`M ${center.x - width / 2 + 4} ${center.y - height / 2 - 4} L ${center.x + width / 2 - 4} ${center.y - height / 2 - 4}`}
+                    className="stroke-muted-foreground/60" strokeWidth={1.5} strokeLinecap="round" />
+                  <rect x={center.x - width / 2} y={center.y - height / 2} width={width} height={height} rx={5}
+                    className={isMine ? 'fill-primary stroke-primary' : isFriend ? 'fill-accent stroke-primary/70' : seatName ? 'fill-card stroke-border' : 'fill-muted/30 stroke-border/40'}
+                    strokeWidth={isMine ? 2.5 : 1.2} />
+                  <text x={center.x} y={center.y - height / 2 - 7} textAnchor="middle" className={`text-[7px] ${isMine ? 'fill-primary font-bold' : 'fill-muted-foreground'}`}>
+                    {side === 'left' ? '左' : side === 'right' ? '右' : '后'}{index + 1}
+                  </text>
+                  {isMine && <circle cx={center.x} cy={center.y - height / 2 - 14} r={3} className="fill-primary"><animate attributeName="r" values="2;4;2" dur="1.2s" repeatCount="indefinite" /></circle>}
+                  {seatName && (
+                    <text x={center.x} y={center.y + 1} textAnchor="middle" dominantBaseline="middle"
+                      className={`pointer-events-none ${isMine ? 'fill-primary-foreground font-bold' : 'fill-foreground'}`}
+                      style={{ fontSize }}>{seatName}</text>
+                  )}
+                </g>
+              );
+            }))}
           </svg>
         </div>
       </div>
 
       <div className="text-center text-xs text-muted-foreground space-y-1">
-        <p>{tFormat(t('seat.nav.roundTableHint1'), myPos.table + 1, myRow + 1, myCol + 1)}</p>
-        <p>{tFormat(t('seat.nav.roundTableHint2'), myPos.seat + 1)}</p>
+        {myExtraPos ? (
+          <p>{tFormat(t('seat.nav.extraHint'), extraSideText(myExtraPos.side), myExtraPos.index + 1)}</p>
+        ) : (
+          <>
+            <p>{tFormat(t('seat.nav.roundTableHint1'), myPos!.table + 1, myRow + 1, myCol + 1)}</p>
+            <p>{tFormat(t('seat.nav.roundTableHint2'), myPos!.seat + 1)}</p>
+          </>
+        )}
       </div>
     </>
   );
