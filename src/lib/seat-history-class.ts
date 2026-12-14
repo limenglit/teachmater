@@ -78,6 +78,12 @@ export function filterHistoryByClass<T extends ClassTaggedHistoryItem>(
   return items.filter(item => snapshotMatchesClass(item.snapshot, context));
 }
 
+/** Class-first fallback name; an explicit teacher-entered name always wins. */
+export function defaultSeatHistoryName(sceneLabel: string): string {
+  const classLabel = getActiveClassContext().label;
+  return `${classLabel ? `${classLabel}-` : ''}${sceneLabel}-${new Date().toLocaleString()}`;
+}
+
 /** Short badge text for the history dropdown, e.g. 「计算机1班」. */
 export function historyClassLabel(snapshot: unknown): string {
   return readSnapshotClassContext(snapshot)?.label ?? '';

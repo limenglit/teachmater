@@ -1,3 +1,9 @@
+# Seat history class linking and cloud recovery
+- [x] Tag saves from all seven seating scenes with the active class; provide per-page filtering, class badges and an all-classes toggle.
+- [x] Merge instead of overwriting local/cloud histories, incrementally backfill on scene visits/sign-in, deduplicate concurrent syncs and keep local quota failures from blocking cloud saves.
+- [x] Restore the tagged class roster before sanitizing non-classroom seats; abort recovery when roster loading fails and report local-only versus fully-failed saves accurately.
+- [x] Passed 36 focused tests and typecheck. Signed-in browser verified cloud tags/save/delete in every scene, local-only backfill, class filtering, roster-preserving restore and cloud save with storage full; signed-out warning verified. All temporary cloud rows were deleted and no runtime errors remained.
+
 # Smart classroom independent extra chairs
 - [x] Add configurable left/right/rear independent chairs with door/window clearance, auto overflow seating and one-click capacity completion.
 - [x] Support table ↔ extra-chair dragging, sidebar drops, closing and leave-pool restore; persist snapshots and history.

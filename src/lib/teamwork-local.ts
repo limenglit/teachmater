@@ -249,6 +249,18 @@ const CONCERT_HALL_HISTORY_KEY = 'teachmate_concert_hall_history';
 const CUSTOM_LAYOUT_KEY = 'teachmate_custom_layout_last';
 const CUSTOM_LAYOUT_HISTORY_KEY = 'teachmate_custom_layout_history';
 
+function writeHistoryItems(key: string, items: unknown[]): boolean {
+  for (const limit of [50, 25, 10, 5, 1]) {
+    try {
+      localStorage.setItem(key, JSON.stringify(items.slice(0, limit)));
+      return true;
+    } catch {
+      // Try a smaller offline cache; the caller can still save to the cloud.
+    }
+  }
+  return false;
+}
+
 function safeParse<T>(raw: string | null): T | null {
   if (!raw) return null;
   try {
@@ -304,7 +316,7 @@ export function loadSmartClassroomSnapshot(): SmartClassroomSnapshot | null {
 }
 
 export function saveSmartClassroomSnapshot(snapshot: SmartClassroomSnapshot) {
-  localStorage.setItem(SMART_CLASSROOM_KEY, JSON.stringify(snapshot));
+  try { localStorage.setItem(SMART_CLASSROOM_KEY, JSON.stringify(snapshot)); } catch { /* history cloud save must continue */ }
 }
 
 export function loadSmartClassroomHistory(): SmartClassroomHistoryItem[] {
@@ -325,7 +337,7 @@ export function saveSmartClassroomHistory(name: string, snapshot: SmartClassroom
     snapshot: { ...snapshot, updatedAt: now },
   };
   const next = [item, ...current].slice(0, 50);
-  localStorage.setItem(SMART_CLASSROOM_HISTORY_KEY, JSON.stringify(next));
+  writeHistoryItems(SMART_CLASSROOM_HISTORY_KEY, next);
   return item;
 }
 
@@ -337,7 +349,7 @@ export function loadBanquetHallSnapshot(): BanquetHallSnapshot | null {
 }
 
 export function saveBanquetHallSnapshot(snapshot: BanquetHallSnapshot) {
-  localStorage.setItem(BANQUET_HALL_KEY, JSON.stringify(snapshot));
+  try { localStorage.setItem(BANQUET_HALL_KEY, JSON.stringify(snapshot)); } catch { /* history cloud save must continue */ }
 }
 
 export function loadBanquetHallHistory(): BanquetHallHistoryItem[] {
@@ -358,7 +370,7 @@ export function saveBanquetHallHistory(name: string, snapshot: BanquetHallSnapsh
     snapshot: { ...snapshot, updatedAt: now },
   };
   const next = [item, ...current].slice(0, 50);
-  localStorage.setItem(BANQUET_HALL_HISTORY_KEY, JSON.stringify(next));
+  writeHistoryItems(BANQUET_HALL_HISTORY_KEY, next);
   return item;
 }
 
@@ -372,7 +384,7 @@ export function loadConferenceRoomSnapshot(): ConferenceRoomSnapshot | null {
 }
 
 export function saveConferenceRoomSnapshot(snapshot: ConferenceRoomSnapshot) {
-  localStorage.setItem(CONFERENCE_ROOM_KEY, JSON.stringify(snapshot));
+  try { localStorage.setItem(CONFERENCE_ROOM_KEY, JSON.stringify(snapshot)); } catch { /* history cloud save must continue */ }
 }
 
 export function loadConferenceRoomHistory(): ConferenceRoomHistoryItem[] {
@@ -393,7 +405,7 @@ export function saveConferenceRoomHistory(name: string, snapshot: ConferenceRoom
     snapshot: { ...snapshot, updatedAt: now },
   };
   const next = [item, ...current].slice(0, 50);
-  localStorage.setItem(CONFERENCE_ROOM_HISTORY_KEY, JSON.stringify(next));
+  writeHistoryItems(CONFERENCE_ROOM_HISTORY_KEY, next);
   return item;
 }
 
@@ -405,7 +417,7 @@ export function loadClassroomSnapshot(): ClassroomSnapshot | null {
 }
 
 export function saveClassroomSnapshot(snapshot: ClassroomSnapshot) {
-  localStorage.setItem(CLASSROOM_KEY, JSON.stringify(snapshot));
+  try { localStorage.setItem(CLASSROOM_KEY, JSON.stringify(snapshot)); } catch { /* history cloud save must continue */ }
 }
 
 export function loadClassroomHistory(): ClassroomHistoryItem[] {
@@ -426,7 +438,7 @@ export function saveClassroomHistory(name: string, snapshot: ClassroomSnapshot) 
     snapshot: { ...snapshot, updatedAt: now },
   };
   const next = [item, ...current].slice(0, 50);
-  localStorage.setItem(CLASSROOM_HISTORY_KEY, JSON.stringify(next));
+  writeHistoryItems(CLASSROOM_HISTORY_KEY, next);
   return item;
 }
 
@@ -439,7 +451,7 @@ export function loadComputerLabSnapshot(): ComputerLabSnapshot | null {
 }
 
 export function saveComputerLabSnapshot(snapshot: ComputerLabSnapshot) {
-  localStorage.setItem(COMPUTER_LAB_KEY, JSON.stringify(snapshot));
+  try { localStorage.setItem(COMPUTER_LAB_KEY, JSON.stringify(snapshot)); } catch { /* history cloud save must continue */ }
 }
 
 export function loadComputerLabHistory(): ComputerLabHistoryItem[] {
@@ -460,7 +472,7 @@ export function saveComputerLabHistory(name: string, snapshot: ComputerLabSnapsh
     snapshot: { ...snapshot, updatedAt: now },
   };
   const next = [item, ...current].slice(0, 50);
-  localStorage.setItem(COMPUTER_LAB_HISTORY_KEY, JSON.stringify(next));
+  writeHistoryItems(COMPUTER_LAB_HISTORY_KEY, next);
   return item;
 }
 
@@ -472,7 +484,7 @@ export function loadConcertHallSnapshot(): ConcertHallSnapshot | null {
 }
 
 export function saveConcertHallSnapshot(snapshot: ConcertHallSnapshot) {
-  localStorage.setItem(CONCERT_HALL_KEY, JSON.stringify(snapshot));
+  try { localStorage.setItem(CONCERT_HALL_KEY, JSON.stringify(snapshot)); } catch { /* history cloud save must continue */ }
 }
 
 export function loadConcertHallHistory(): ConcertHallHistoryItem[] {
@@ -493,7 +505,7 @@ export function saveConcertHallHistory(name: string, snapshot: ConcertHallSnapsh
     snapshot: { ...snapshot, updatedAt: now },
   };
   const next = [item, ...current].slice(0, 50);
-  localStorage.setItem(CONCERT_HALL_HISTORY_KEY, JSON.stringify(next));
+  writeHistoryItems(CONCERT_HALL_HISTORY_KEY, next);
   return item;
 }
 
@@ -524,7 +536,7 @@ export function loadCustomLayoutSnapshot(): CustomLayoutSnapshot | null {
 }
 
 export function saveCustomLayoutSnapshot(snapshot: CustomLayoutSnapshot) {
-  localStorage.setItem(CUSTOM_LAYOUT_KEY, JSON.stringify(snapshot));
+  try { localStorage.setItem(CUSTOM_LAYOUT_KEY, JSON.stringify(snapshot)); } catch { /* history cloud save must continue */ }
 }
 
 export function loadCustomLayoutHistory(): CustomLayoutHistoryItem[] {
@@ -545,8 +557,34 @@ export function saveCustomLayoutHistory(name: string, snapshot: CustomLayoutSnap
     snapshot: { ...snapshot, updatedAt: now },
   };
   const next = [item, ...current].slice(0, 50);
-  localStorage.setItem(CUSTOM_LAYOUT_HISTORY_KEY, JSON.stringify(next));
+  writeHistoryItems(CUSTOM_LAYOUT_HISTORY_KEY, next);
   return item;
+}
+
+export function loadSeatHistoryByScene(scene: SeatHistoryScene): Array<{
+  id: string;
+  name: string;
+  createdAt: string;
+  snapshot: unknown;
+}> {
+  if (scene === 'classroom') return loadClassroomHistory();
+  if (scene === 'smart_classroom') return loadSmartClassroomHistory();
+  if (scene === 'banquet') return loadBanquetHallHistory();
+  if (scene === 'conference') return loadConferenceRoomHistory();
+  if (scene === 'computer_lab') return loadComputerLabHistory();
+  if (scene === 'concert') return loadConcertHallHistory();
+  return loadCustomLayoutHistory();
+}
+
+/** Persist merged cloud/local ids so deleting or renaming cannot resurrect a copy. */
+export function replaceSeatHistoryLocal(
+  scene: SeatHistoryScene,
+  items: Array<{ id: string; name: string; createdAt: string; snapshot: unknown }>,
+): boolean {
+  const key = SCENE_HISTORY_KEYS[scene];
+  const serialized = JSON.stringify(items.slice(0, 50));
+  if (localStorage.getItem(key) === serialized) return true;
+  return writeHistoryItems(key, items);
 }
 
 export function deleteSeatHistoryLocal(scene: SeatHistoryScene, id: string) {

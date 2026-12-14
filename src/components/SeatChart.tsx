@@ -42,7 +42,10 @@ import {
   loadLastTeams,
   type ClassroomHistoryItem,
 } from '@/lib/teamwork-local';
-import { saveCloudSeatHistory, fetchCloudSeatHistory, migrateLocalToCloudOnce, deleteCloudSeatHistory, renameCloudSeatHistory } from '@/lib/seat-history-cloud';
+import { saveCloudSeatHistory, deleteCloudSeatHistory, renameCloudSeatHistory, notifySeatHistorySaved } from '@/lib/seat-history-cloud';
+import { replaceSeatHistoryLocal } from '@/lib/teamwork-local';
+import { useSeatHistoryCloud } from './seating/useSeatHistoryCloud';
+import SeatHistorySelect from './seating/SeatHistorySelect';
 import { showStudentDropHint, handleStudentDragLeave, clearStudentDropHint } from '@/lib/student-drop-hint';
 import { deleteSeatHistoryLocal, renameSeatHistoryLocal } from '@/lib/teamwork-local';
 import MultiClassRosterLoader from '@/components/seating/MultiClassRosterLoader';
@@ -132,6 +135,8 @@ export default function SeatChart() {
   });
   const [historyItems, setHistoryItems] = useState<ClassroomHistoryItem[]>([]);
   const [selectedHistoryId, setSelectedHistoryId] = useState('');
+  const [showAllHistoryClasses, setShowAllHistoryClasses] = useState(false);
+  useSeatHistoryCloud('classroom', setHistoryItems);
   const [activeClassContext, setActiveClassContextState] = useState<ActiveClassContext>(() => getActiveClassContext());
   const [mode, setMode] = useState<SeatMode>('verticalS');
   const [groupCount, setGroupCount] = useState(4);
@@ -1011,12 +1016,13 @@ export default function SeatChart() {
     let savedItem = item;
     const cloud = await saveCloudSeatHistory('classroom', name, item.snapshot);
     if (cloud) savedItem = { id: cloud.id, name: cloud.name, createdAt: cloud.createdAt, snapshot: cloud.snapshot } as any;
+    const localSaved = replaceSeatHistoryLocal('classroom', [savedItem, ...loadClassroomHistory().filter(history => history.id !== item.id)]);
     const nextItems = [savedItem, ...historyItems].slice(0, 50);
     setHistoryItems(nextItems);
     setSelectedHistoryId(savedItem.id);
     setRecordName(name);
     saveClassroomSnapshot(item.snapshot);
-    toast.success(cloud ? t('seat.toolbar.savedToHistoryCloud') : t('seat.toolbar.savedToHistory'));
+    notifySeatHistorySaved(!!cloud, t('seat.toolbar.savedToHistoryCloud'), localSaved);
   };
 
   const restoreClassroomFromHistory = () => {
@@ -1068,17 +1074,6 @@ export default function SeatChart() {
     toast.success(t('seat.toolbar.restored'));
   };
 
-  useEffect(() => {
-    setHistoryItems(loadClassroomHistory());
-    (async () => {
-      await migrateLocalToCloudOnce('classroom');
-      const cloud = await fetchCloudSeatHistory<ClassroomHistoryItem['snapshot']>('classroom');
-      if (cloud) {
-        setHistoryItems(cloud.map(r => ({ id: r.id, name: r.name, createdAt: r.createdAt, snapshot: r.snapshot })) as any);
-      }
-    })();
-  }, []);
-
   // 切换班级时同步上下文，让排座历史自动匹配当前班级。
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1094,8 +1089,8 @@ export default function SeatChart() {
   }, []);
 
   const visibleHistoryItems = useMemo(
-    () => filterHistoryByClass(historyItems as any, activeClassContext) as ClassroomHistoryItem[],
-    [historyItems, activeClassContext],
+    () => (showAllHistoryClasses ? historyItems : filterHistoryByClass(historyItems as any, activeClassContext)) as ClassroomHistoryItem[],
+    [historyItems, activeClassContext, showAllHistoryClasses],
   );
 
   useEffect(() => {
@@ -1738,18 +1733,15 @@ export default function SeatChart() {
                   <Save className="w-4 h-4" /> {t('seat.toolbar.saveHistory')}
                 </Button>
               </div>
-              <select
+              <SeatHistorySelect
+                items={visibleHistoryItems}
                 value={selectedHistoryId}
-                onChange={e => setSelectedHistoryId(e.target.value)}
+                onChange={setSelectedHistoryId}
+                placeholder={t('seat.toolbar.selectHistory')}
+                showAllClasses={showAllHistoryClasses}
+                onShowAllClasses={setShowAllHistoryClasses}
                 className="h-8 min-w-0 max-w-60 px-2 rounded-md border border-input bg-background text-foreground text-sm"
-              >
-                <option value="">{t('seat.toolbar.selectHistory')}</option>
-                {visibleHistoryItems.map(item => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}（{new Date(item.createdAt).toLocaleString()}）
-                    </option>
-                ))}
-              </select>
+              />
               <Button variant="outline" onClick={restoreClassroomFromHistory} disabled={!selectedHistoryId} className="gap-2">
                 <RotateCcw className="w-4 h-4" /> {t('seat.toolbar.restoreHistory')}
               </Button>

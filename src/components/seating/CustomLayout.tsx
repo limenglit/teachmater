@@ -28,11 +28,17 @@ import {
 } from '@/lib/teamwork-local';
 import {
   saveCloudSeatHistory,
-  fetchCloudSeatHistory,
-  migrateLocalToCloudOnce,
   deleteCloudSeatHistory,
   renameCloudSeatHistory,
+  notifySeatHistorySaved,
 } from '@/lib/seat-history-cloud';
+import { replaceSeatHistoryLocal } from '@/lib/teamwork-local';
+import { defaultSeatHistoryName, withActiveClassContext } from '@/lib/seat-history-class';
+import { restoreSeatHistoryClassRoster } from '@/lib/seat-history-restore';
+import { useStudents } from '@/contexts/StudentContext';
+import { useSeatHistoryCloud } from './useSeatHistoryCloud';
+import { useSeatHistoryClassFilter } from './useSeatHistoryClassFilter';
+import SeatHistorySelect from './SeatHistorySelect';
 import { snapState, pushUndo as pushUndoLib, popUndo, popRedo, type BulkSnap } from '@/lib/bulk-undo';
 import { computeSegments, alignRow, placementCols, type SeatAlignment } from '@/lib/seat-alignment';
 
@@ -75,6 +81,9 @@ export default function CustomLayout({ students }: Props) {
   const [checkinOpen, setCheckinOpen] = useState(false);
   const [showOrgColorMark, setShowOrgColorMark] = useState(true);
   const [titleRankRuleText, setTitleRankRuleText] = useState(() => loadTitleRankRuleText('customLayout'));
+  const { replaceStudents } = useStudents();
+  const { showAllClasses, setShowAllClasses, visibleHistoryItems } = useSeatHistoryClassFilter(historyItems, selectedHistoryId, setSelectedHistoryId);
+  useSeatHistoryCloud('custom_layout', setHistoryItems);
   /** Per-segment alignment. Key `${row}-${segIdx}` → alignment. */
   const [rowSegAlign, setRowSegAlign] = useState<Record<string, SeatAlignment>>({});
   /** Performance mode: when on, disables hover highlights and per-cell
@@ -756,16 +765,6 @@ export default function CustomLayout({ students }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowCols, rowAisles, colAisles, aisleGap, doors, podiumSide, windowSide, strategy, seats, disabled, rowSegAlign]);
 
-  // load history (local + cloud)
-  useEffect(() => {
-    setHistoryItems(loadCustomLayoutHistory());
-    (async () => {
-      await migrateLocalToCloudOnce('custom_layout');
-      const cloud = await fetchCloudSeatHistory<CustomLayoutSnapshot>('custom_layout');
-      if (cloud) setHistoryItems(cloud.map(r => ({ id: r.id, name: r.name, createdAt: r.createdAt, snapshot: r.snapshot })));
-    })();
-  }, []);
-
   // Keyboard shortcuts for bulk undo/redo (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Ctrl+Y)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -785,22 +784,30 @@ export default function CustomLayout({ students }: Props) {
   const saveToHistory = async () => {
     const hasAny = seats.some(row => row.some(n => !!n));
     if (!hasAny) { toast.error(t('seat.editor.common.noSeatsToSave') || '尚未排座，无法保存'); return; }
-    const name = recordName.trim() || `${t('seat.editor.scene.custom') || '自定义场景'}-${new Date().toLocaleString()}`;
-    const item = saveCustomLayoutHistory(name, buildSnapshot());
+    const name = recordName.trim() || defaultSeatHistoryName(t('seat.editor.scene.custom') || '自定义场景');
+    const item = saveCustomLayoutHistory(name, withActiveClassContext(buildSnapshot()));
     let saved: CustomLayoutHistoryItem = item;
     const cloud = await saveCloudSeatHistory('custom_layout', name, item.snapshot);
     if (cloud) saved = { id: cloud.id, name: cloud.name, createdAt: cloud.createdAt, snapshot: cloud.snapshot as CustomLayoutSnapshot };
+    const localSaved = replaceSeatHistoryLocal('custom_layout', [saved, ...loadCustomLayoutHistory().filter(history => history.id !== item.id)]);
     setHistoryItems(prev => [saved, ...prev].slice(0, 50));
     setSelectedHistoryId(saved.id);
     setRecordName(name);
-    toast.success(cloud ? (t('seat.editor.common.savedHistoryCloud') || '已保存到云端') : (t('seat.editor.common.savedHistoryLocal') || '已保存到本地'));
+    notifySeatHistorySaved(!!cloud, t('seat.editor.common.savedHistoryCloud') || '已保存到云端', localSaved);
   };
 
-  const restoreFromHistory = () => {
+  const restoreFromHistory = async () => {
     const item = historyItems.find(h => h.id === selectedHistoryId);
     if (!item) { toast.error(t('seat.editor.common.noHistorySelected') || '请选择记录'); return; }
     const snap = item.snapshot;
-    const validNames = new Set(students.map(s => s.name));
+    let restoredStudents = students;
+    try {
+      restoredStudents = await restoreSeatHistoryClassRoster(snap, students, replaceStudents);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '班级名单读取失败，已取消恢复');
+      return;
+    }
+    const validNames = new Set(restoredStudents.map(s => s.name));
     const sanitized = (snap.seats || []).map(row => row.map(n => (n && validNames.has(n) ? n : null)));
     setRowCols(snap.rowCols || [6]);
     setRowAisles(snap.rowAisles || []);
@@ -1067,16 +1074,15 @@ export default function CustomLayout({ students }: Props) {
           <Button size="sm" variant="outline" onClick={saveToHistory} disabled={!seatAssignmentReady} className="gap-1.5 h-8">
             <Save className="w-3.5 h-3.5" />{t('seat.editor.common.saveHistory') || '保存历史'}
           </Button>
-          <select
+          <SeatHistorySelect
+            items={visibleHistoryItems}
             value={selectedHistoryId}
-            onChange={(e) => setSelectedHistoryId(e.target.value)}
+            onChange={setSelectedHistoryId}
+            placeholder={t('seat.editor.common.selectHistory') || '选择历史记录'}
+            showAllClasses={showAllClasses}
+            onShowAllClasses={setShowAllClasses}
             className="h-8 text-xs px-2 rounded border border-input bg-background flex-1 sm:flex-none sm:min-w-[14rem] sm:max-w-72"
-          >
-            <option value="">{t('seat.editor.common.selectHistory') || '选择历史记录'}</option>
-            {historyItems.map(item => (
-              <option key={item.id} value={item.id}>{item.name}（{new Date(item.createdAt).toLocaleString()}）</option>
-            ))}
-          </select>
+          />
           <Button size="sm" variant="outline" disabled={!selectedHistoryId} onClick={restoreFromHistory} className="gap-1.5 h-8">
             <RotateCcw className="w-3.5 h-3.5" />{t('seat.editor.common.restoreHistory') || '恢复'}
           </Button>

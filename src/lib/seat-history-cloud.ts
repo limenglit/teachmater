@@ -1,17 +1,11 @@
-// Cloud sync for seat history (all 6 scenes) — only for logged-in users.
-// Local helpers in `teamwork-local.ts` remain unchanged; this module layers cloud on top.
+// Cloud sync for all seven seat-history scenes — only for logged-in users.
+// Local storage remains an offline cache; this module merges and backfills it.
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
-
-/** Shown when the cloud copy could not be written, so the save is local only. */
-const cloudSaveFailedMessage = '云端保存失败，已仅保存在本机。请重新登录后再试。';
+import { mergeSeatHistory, seatHistoryContentKey, type SeatHistoryRecord } from '@/lib/seat-history-merge';
 import {
-  loadSmartClassroomHistory,
-  loadBanquetHallHistory,
-  loadConferenceRoomHistory,
-  loadClassroomHistory,
-  loadComputerLabHistory,
-  loadConcertHallHistory,
+  loadSeatHistoryByScene,
+  replaceSeatHistoryLocal,
   type SmartClassroomHistoryItem,
   type BanquetHallHistoryItem,
   type ConferenceRoomHistoryItem,
@@ -102,7 +96,6 @@ export async function saveCloudSeatHistory<S = unknown>(
   }
   if (error || !data) {
     console.error('[seat-history] save error', error);
-    toast.error(cloudSaveFailedMessage);
     return null;
   }
   return {
@@ -143,43 +136,55 @@ export async function renameCloudSeatHistory(id: string, name: string): Promise<
   return true;
 }
 
-// One-time migration: upload local history to cloud after first login per scene per user.
-const MIGRATION_FLAG_PREFIX = 'teachmate_seat_history_migrated_';
+export function loadLocalSeatHistory(scene: SeatSceneType): SeatHistoryRecord[] {
+  return loadSeatHistoryByScene(scene);
+}
 
-export async function migrateLocalToCloudOnce(scene: SeatSceneType): Promise<void> {
-  const userId = await getUserId();
-  if (!userId) return;
-  const flagKey = `${MIGRATION_FLAG_PREFIX}${scene}_${userId}`;
-  if (localStorage.getItem(flagKey)) return;
-  let local: { name: string; snapshot: unknown }[] = [];
-  try {
-    if (scene === 'classroom') local = loadClassroomHistory() as any;
-    else if (scene === 'smart_classroom') local = loadSmartClassroomHistory() as any;
-    else if (scene === 'banquet') local = loadBanquetHallHistory() as any;
-    else if (scene === 'conference') local = loadConferenceRoomHistory() as any;
-    else if (scene === 'computer_lab') local = loadComputerLabHistory() as any;
-    else if (scene === 'concert') local = loadConcertHallHistory() as any;
-  } catch {
-    local = [];
+export function notifySeatHistorySaved(cloudSaved: boolean, cloudMessage: string, localSaved = true) {
+  if (cloudSaved) {
+    toast.success(cloudMessage);
+  } else if (localSaved) {
+    toast.warning('仅保存在本机，未同步到云端。登录后重新打开此页面会自动补传。');
+  } else {
+    toast.error('云端和本机均未保存成功，请释放浏览器存储空间后重试。');
   }
-  if (!local || local.length === 0) {
-    localStorage.setItem(flagKey, '1');
-    return;
+}
+
+/**
+ * Incremental sync on every scene visit and sign-in. Unlike the old one-time
+ * migration flag, later offline/local saves are also backfilled. Content keys
+ * make retries safe even if a previous insert succeeded but its response was lost.
+ */
+const syncJobs = new Map<SeatSceneType, Promise<SeatHistoryRecord[]>>();
+
+async function performLocalSeatHistorySync(scene: SeatSceneType): Promise<SeatHistoryRecord[]> {
+  const local = loadLocalSeatHistory(scene);
+  const cloud = await fetchCloudSeatHistory(scene);
+  if (!cloud) return local;
+
+  const uploaded: SeatHistoryRecord[] = [];
+  const cloudContentKeys = new Set(cloud.map(seatHistoryContentKey));
+  // Oldest first preserves the original chronology when new cloud ids are assigned.
+  for (const item of [...local].reverse()) {
+    if (cloudContentKeys.has(seatHistoryContentKey(item))) continue;
+    const saved = await saveCloudSeatHistory(scene, item.name, item.snapshot);
+    if (saved) {
+      uploaded.push(saved);
+      cloudContentKeys.add(seatHistoryContentKey(saved));
+    }
   }
-  // Insert oldest-first so newest local item ends up newest in cloud too.
-  const ordered = [...local].reverse();
-  const rows = ordered.map(item => ({
-    user_id: userId,
-    scene_type: scene,
-    name: item.name,
-    snapshot: item.snapshot as any,
-  }));
-  const { error } = await supabase.from('seat_history').insert(rows);
-  if (error) {
-    console.error('[seat-history] migration error', error);
-    return;
-  }
-  localStorage.setItem(flagKey, '1');
+
+  const merged = mergeSeatHistory(local, [...cloud, ...uploaded]);
+  replaceSeatHistoryLocal(scene, merged);
+  return merged;
+}
+
+export function syncLocalSeatHistoryToCloud(scene: SeatSceneType): Promise<SeatHistoryRecord[]> {
+  const running = syncJobs.get(scene);
+  if (running) return running;
+  const job = performLocalSeatHistorySync(scene).finally(() => syncJobs.delete(scene));
+  syncJobs.set(scene, job);
+  return job;
 }
 
 // Convenience: typed wrappers per scene

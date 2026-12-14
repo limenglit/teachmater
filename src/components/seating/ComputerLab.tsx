@@ -23,7 +23,14 @@ import {
   deleteSeatHistoryLocal,
   renameSeatHistoryLocal,
 } from '@/lib/teamwork-local';
-import { saveCloudSeatHistory, fetchCloudSeatHistory, migrateLocalToCloudOnce, deleteCloudSeatHistory, renameCloudSeatHistory } from '@/lib/seat-history-cloud';
+import { saveCloudSeatHistory, deleteCloudSeatHistory, renameCloudSeatHistory, notifySeatHistorySaved } from '@/lib/seat-history-cloud';
+import { replaceSeatHistoryLocal } from '@/lib/teamwork-local';
+import { defaultSeatHistoryName, withActiveClassContext } from '@/lib/seat-history-class';
+import { restoreSeatHistoryClassRoster } from '@/lib/seat-history-restore';
+import { useStudents } from '@/contexts/StudentContext';
+import { useSeatHistoryCloud } from './useSeatHistoryCloud';
+import { useSeatHistoryClassFilter } from './useSeatHistoryClassFilter';
+import SeatHistorySelect from './SeatHistorySelect';
 import { useLanguage, tFormat } from '@/contexts/LanguageContext';
 
 interface Props {
@@ -83,6 +90,9 @@ export default function ComputerLab({ students }: Props) {
   });
   const [refLocked, setRefLocked] = useState(false);
   const [sceneLocked, setSceneLocked] = useState(false);
+  const { replaceStudents } = useStudents();
+  const { showAllClasses, setShowAllClasses, visibleHistoryItems } = useSeatHistoryClassFilter(historyItems, selectedHistoryId, setSelectedHistoryId);
+  useSeatHistoryCloud('computer_lab', setHistoryItems);
 
   const printRef = useRef<HTMLDivElement>(null);
   const refDraggingRef = useRef<{ key: RefKey; startX: number; startY: number; origX: number; origY: number } | null>(null);
@@ -370,8 +380,8 @@ export default function ComputerLab({ students }: Props) {
     updatedAt: new Date().toISOString(),
   });
 
-  const sanitizeAssignment = (rawAssignment: ComputerLabRowAssignment[], nextRows: number, nextSeatsPerSide: number) => {
-    const validNames = new Set(students.map(s => s.name));
+  const sanitizeAssignment = (rawAssignment: ComputerLabRowAssignment[], nextRows: number, nextSeatsPerSide: number, roster = students) => {
+    const validNames = new Set(roster.map(s => s.name));
     const output: ComputerLabRowAssignment[] = [];
 
     for (let row = 0; row < nextRows; row++) {
@@ -403,20 +413,21 @@ export default function ComputerLab({ students }: Props) {
       toast.error(t('seat.editor.common.noSeatsToSave'));
       return;
     }
-    const name = recordName.trim() || `${t('seat.editor.scene.lab')}-${new Date().toLocaleString()}`;
-    const item = saveComputerLabHistory(name, buildSnapshot());
+    const name = recordName.trim() || defaultSeatHistoryName(t('seat.editor.scene.lab'));
+    const item = saveComputerLabHistory(name, withActiveClassContext(buildSnapshot()));
     let savedItem: ComputerLabHistoryItem = item;
     const cloud = await saveCloudSeatHistory('computer_lab', name, item.snapshot);
     if (cloud) savedItem = { id: cloud.id, name: cloud.name, createdAt: cloud.createdAt, snapshot: cloud.snapshot } as ComputerLabHistoryItem;
+    const localSaved = replaceSeatHistoryLocal('computer_lab', [savedItem, ...loadComputerLabHistory().filter(history => history.id !== item.id)]);
     const nextItems = [savedItem, ...historyItems].slice(0, 50);
     setHistoryItems(nextItems);
     setSelectedHistoryId(savedItem.id);
     setRecordName(name);
     saveComputerLabSnapshot(item.snapshot);
-    toast.success(cloud ? t('seat.editor.common.savedHistoryCloud') : t('seat.editor.common.savedHistoryLocal'));
+    notifySeatHistorySaved(!!cloud, t('seat.editor.common.savedHistoryCloud'), localSaved);
   };
 
-  const restoreFromHistory = () => {
+  const restoreFromHistory = async () => {
     const item = historyItems.find(history => history.id === selectedHistoryId);
     if (!item) {
       toast.error(t('seat.editor.common.noHistorySelected'));
@@ -424,6 +435,13 @@ export default function ComputerLab({ students }: Props) {
     }
 
     const snapshot = item.snapshot;
+    let restoredStudents = students;
+    try {
+      restoredStudents = await restoreSeatHistoryClassRoster(snapshot, students, replaceStudents);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '班级名单读取失败，已取消恢复');
+      return;
+    }
     const nextSeatsPerSide = Math.max(3, Math.min(16, snapshot.seatsPerSide));
     const nextRowCount = Math.max(1, snapshot.rowCount);
     const nextTableCols = Math.max(1, Math.min(6, snapshot.tableCols || 1));
@@ -439,7 +457,7 @@ export default function ComputerLab({ students }: Props) {
     setSeated(!!snapshot.seated);
     setRecordName(item.name);
 
-    const nextAssignment = sanitizeAssignment(snapshot.assignment || [], nextRowCount, nextSeatsPerSide * nextTableCols);
+    const nextAssignment = sanitizeAssignment(snapshot.assignment || [], nextRowCount, nextSeatsPerSide * nextTableCols, restoredStudents);
     setAssignment(nextAssignment);
     setClosedSeats(new Set(snapshot.closedSeats || []));
     setRowTransforms(
@@ -460,15 +478,6 @@ export default function ComputerLab({ students }: Props) {
     const nextRows = getAutoRowCount(students.length, seatsPerSide, tableCols, seatSide);
     setRowCount(prev => (prev === nextRows ? prev : nextRows));
   }, [students.length, seatsPerSide, tableCols, autoRowCount, seatSide]);
-
-  useEffect(() => {
-    setHistoryItems(loadComputerLabHistory());
-    (async () => {
-      await migrateLocalToCloudOnce('computer_lab');
-      const cloud = await fetchCloudSeatHistory<ComputerLabHistoryItem['snapshot']>('computer_lab');
-      if (cloud) setHistoryItems(cloud.map(r => ({ id: r.id, name: r.name, createdAt: r.createdAt, snapshot: r.snapshot })) as ComputerLabHistoryItem[]);
-    })();
-  }, []);
 
   useEffect(() => {
     if (restoredOnceRef.current) return;
@@ -833,18 +842,14 @@ export default function ComputerLab({ students }: Props) {
           <Button variant="outline" onClick={saveToHistory} className="gap-2 h-8" disabled={!seated}>
             <Save className="w-4 h-4" /> {t('seat.editor.common.saveHistory')}
           </Button>
-          <select
+          <SeatHistorySelect
+            items={visibleHistoryItems}
             value={selectedHistoryId}
-            onChange={e => setSelectedHistoryId(e.target.value)}
-            className="h-8 min-w-0 flex-1 sm:max-w-72 px-2 rounded-md border border-input bg-background text-foreground text-sm"
-          >
-            <option value="">{t('seat.editor.common.selectHistory')}</option>
-            {historyItems.map(item => (
-              <option key={item.id} value={item.id}>
-                {item.name}（{new Date(item.createdAt).toLocaleString()}）
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedHistoryId}
+            placeholder={t('seat.editor.common.selectHistory')}
+            showAllClasses={showAllClasses}
+            onShowAllClasses={setShowAllClasses}
+          />
           <Button variant="outline" onClick={restoreFromHistory} disabled={!selectedHistoryId} className="gap-2 h-8">
             <RotateCcw className="w-4 h-4" /> {t('seat.editor.common.restoreHistory')}
           </Button>

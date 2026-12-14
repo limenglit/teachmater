@@ -47,7 +47,14 @@ import {
   deleteSeatHistoryLocal,
   renameSeatHistoryLocal,
 } from '@/lib/teamwork-local';
-import { saveCloudSeatHistory, fetchCloudSeatHistory, migrateLocalToCloudOnce, deleteCloudSeatHistory, renameCloudSeatHistory } from '@/lib/seat-history-cloud';
+import { saveCloudSeatHistory, deleteCloudSeatHistory, renameCloudSeatHistory, notifySeatHistorySaved } from '@/lib/seat-history-cloud';
+import { replaceSeatHistoryLocal } from '@/lib/teamwork-local';
+import { defaultSeatHistoryName, withActiveClassContext } from '@/lib/seat-history-class';
+import { restoreSeatHistoryClassRoster } from '@/lib/seat-history-restore';
+import { useStudents } from '@/contexts/StudentContext';
+import { useSeatHistoryCloud } from './useSeatHistoryCloud';
+import { useSeatHistoryClassFilter } from './useSeatHistoryClassFilter';
+import SeatHistorySelect from './SeatHistorySelect';
 import { useLanguage, tFormat } from '@/contexts/LanguageContext';
 
 interface Props {
@@ -207,6 +214,9 @@ export default function SmartClassroom({
   const [selectedHistoryId, setSelectedHistoryId] = useState('');
   const [titleRankRuleText, setTitleRankRuleText] = useState(() => loadTitleRankRuleText('smartClassroom'));
   const [showOrgColorMark, setShowOrgColorMark] = useState(true);
+  const { replaceStudents } = useStudents();
+  const { showAllClasses, setShowAllClasses, visibleHistoryItems } = useSeatHistoryClassFilter(historyItems, selectedHistoryId, setSelectedHistoryId);
+  useSeatHistoryCloud('smart_classroom', setHistoryItems);
 
   const printRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef<{ index: number; startX: number; startY: number; origX: number; origY: number } | null>(null);
@@ -641,27 +651,35 @@ export default function SmartClassroom({
       toast.error(t('seat.editor.common.noSeatsToSave'));
       return;
     }
-    const name = recordName.trim() || `${t('seat.editor.scene.classroom')}-${new Date().toLocaleString()}`;
-    const item = saveSmartClassroomHistory(name, buildSnapshot());
+    const name = recordName.trim() || defaultSeatHistoryName(t('seat.editor.scene.classroom'));
+    const item = saveSmartClassroomHistory(name, withActiveClassContext(buildSnapshot()));
     let savedItem: SmartClassroomHistoryItem = item;
     const cloud = await saveCloudSeatHistory('smart_classroom', name, item.snapshot);
     if (cloud) savedItem = { id: cloud.id, name: cloud.name, createdAt: cloud.createdAt, snapshot: cloud.snapshot } as SmartClassroomHistoryItem;
+    const localSaved = replaceSeatHistoryLocal('smart_classroom', [savedItem, ...loadSmartClassroomHistory().filter(history => history.id !== item.id)]);
     const nextItems = [savedItem, ...historyItems].slice(0, 50);
     setHistoryItems(nextItems);
     setSelectedHistoryId(savedItem.id);
     setRecordName(name);
     saveSmartClassroomSnapshot(item.snapshot);
-    toast.success(cloud ? t('seat.editor.common.savedHistoryCloud') : t('seat.editor.common.savedHistoryLocal'));
+    notifySeatHistorySaved(!!cloud, t('seat.editor.common.savedHistoryCloud'), localSaved);
   };
 
-  const restoreFromHistory = () => {
+  const restoreFromHistory = async () => {
     const item = historyItems.find(history => history.id === selectedHistoryId);
     if (!item) {
       toast.error(t('seat.editor.common.noHistorySelected'));
       return;
     }
     const snapshot = item.snapshot;
-    const validStudentNames = new Set(students.map(s => s.name));
+    let restoredStudents = students;
+    try {
+      restoredStudents = await restoreSeatHistoryClassRoster(snapshot, students, replaceStudents);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '班级名单读取失败，已取消恢复');
+      return;
+    }
+    const validStudentNames = new Set(restoredStudents.map(s => s.name));
     const sanitizedAssignment = snapshot.assignment.map(table =>
       table.map(name => (validStudentNames.has(name) ? name : ''))
     );
@@ -819,15 +837,6 @@ export default function SmartClassroom({
       return next;
     });
   }, [tableCount]);
-
-  useEffect(() => {
-    setHistoryItems(loadSmartClassroomHistory());
-    (async () => {
-      await migrateLocalToCloudOnce('smart_classroom');
-      const cloud = await fetchCloudSeatHistory<SmartClassroomHistoryItem['snapshot']>('smart_classroom');
-      if (cloud) setHistoryItems(cloud.map(r => ({ id: r.id, name: r.name, createdAt: r.createdAt, snapshot: r.snapshot })) as SmartClassroomHistoryItem[]);
-    })();
-  }, []);
 
   useEffect(() => {
     if (restoredOnceRef.current) return;
@@ -1503,18 +1512,14 @@ export default function SmartClassroom({
           <Button variant="outline" onClick={saveToHistory} className="gap-2 h-8" disabled={assignment.length === 0}>
             <Save className="w-4 h-4" /> {t('seat.editor.common.saveHistory')}
           </Button>
-          <select
+          <SeatHistorySelect
+            items={visibleHistoryItems}
             value={selectedHistoryId}
-            onChange={e => setSelectedHistoryId(e.target.value)}
-            className="h-8 min-w-0 flex-1 sm:max-w-72 px-2 rounded-md border border-input bg-background text-foreground text-sm"
-          >
-            <option value="">{t('seat.editor.common.selectHistory')}</option>
-            {historyItems.map(item => (
-              <option key={item.id} value={item.id}>
-                {item.name}（{new Date(item.createdAt).toLocaleString()}）
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedHistoryId}
+            placeholder={t('seat.editor.common.selectHistory')}
+            showAllClasses={showAllClasses}
+            onShowAllClasses={setShowAllClasses}
+          />
           <Button
             variant="outline"
             onClick={restoreFromHistory}
