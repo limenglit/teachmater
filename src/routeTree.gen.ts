@@ -16,6 +16,7 @@ import { Route as ApiDocsRouteImport } from './routes/api-docs'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as CoursewareRouteImport } from './routes/courseware'
 import { Route as GoRouteImport } from './routes/go'
+import { Route as GuideRouteImport } from './routes/guide'
 import { Route as MyRechargeOrdersRouteImport } from './routes/my-recharge-orders'
 import { Route as PagesRouteImport } from './routes/pages'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
@@ -69,6 +70,11 @@ const CoursewareRoute = CoursewareRouteImport.update({
 const GoRoute = GoRouteImport.update({
   id: '/go',
   path: '/go',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GuideRoute = GuideRouteImport.update({
+  id: '/guide',
+  path: '/guide',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MyRechargeOrdersRoute = MyRechargeOrdersRouteImport.update({
@@ -175,6 +181,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/courseware': typeof CoursewareRoute
   '/go': typeof GoRoute
+  '/guide': typeof GuideRoute
   '/my-recharge-orders': typeof MyRechargeOrdersRoute
   '/pages': typeof PagesRoute
   '/reset-password': typeof ResetPasswordRoute
@@ -203,6 +210,7 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRoute
   '/courseware': typeof CoursewareRoute
   '/go': typeof GoRoute
+  '/guide': typeof GuideRoute
   '/my-recharge-orders': typeof MyRechargeOrdersRoute
   '/pages': typeof PagesRoute
   '/reset-password': typeof ResetPasswordRoute
@@ -232,6 +240,7 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/courseware': typeof CoursewareRoute
   '/go': typeof GoRoute
+  '/guide': typeof GuideRoute
   '/my-recharge-orders': typeof MyRechargeOrdersRoute
   '/pages': typeof PagesRoute
   '/reset-password': typeof ResetPasswordRoute
@@ -262,6 +271,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/courseware'
     | '/go'
+    | '/guide'
     | '/my-recharge-orders'
     | '/pages'
     | '/reset-password'
@@ -290,6 +300,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/courseware'
     | '/go'
+    | '/guide'
     | '/my-recharge-orders'
     | '/pages'
     | '/reset-password'
@@ -318,6 +329,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/courseware'
     | '/go'
+    | '/guide'
     | '/my-recharge-orders'
     | '/pages'
     | '/reset-password'
@@ -347,6 +359,7 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRoute
   CoursewareRoute: typeof CoursewareRoute
   GoRoute: typeof GoRoute
+  GuideRoute: typeof GuideRoute
   MyRechargeOrdersRoute: typeof MyRechargeOrdersRoute
   PagesRoute: typeof PagesRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
@@ -417,6 +430,13 @@ declare module '@tanstack/react-router' {
       path: '/go'
       fullPath: '/go'
       preLoaderRoute: typeof GoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/guide': {
+      id: '/guide'
+      path: '/guide'
+      fullPath: '/guide'
+      preLoaderRoute: typeof GuideRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/my-recharge-orders': {
@@ -563,6 +583,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRoute,
   CoursewareRoute: CoursewareRoute,
   GoRoute: GoRoute,
+  GuideRoute: GuideRoute,
   MyRechargeOrdersRoute: MyRechargeOrdersRoute,
   PagesRoute: PagesRoute,
   ResetPasswordRoute: ResetPasswordRoute,
