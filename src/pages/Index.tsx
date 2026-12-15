@@ -10,6 +10,7 @@ import SettingsPanel from '@/components/SettingsPanel';
 import WeChatBanner from '@/components/WeChatBanner';
 import ClassLibrary from '@/components/ClassLibrary';
 import LanguageSelector from '@/components/LanguageSelector';
+import { Link } from '@tanstack/react-router';
 import { lazyRetry } from '@/lib/lazy-retry';
 // Lazy-load heavy non-default tab panels to improve LCP on the landing route.
 // The default 'random' tab uses RandomPicker (eager) so first paint is unaffected.
@@ -24,7 +25,7 @@ const StoryboardPanel = lazyRetry(() => import('@/components/StoryboardPanel'));
 const PPTPanel = lazyRetry(() => import('@/components/PPTPanel'));
 const VisualizationPanel = lazyRetry(() => import('@/components/VisualizationPanel'));
 const VocabPanel = lazyRetry(() => import('@/components/VocabPanel'));
-import { LogIn, ClipboardList, Upload } from 'lucide-react';
+import { LogIn, ClipboardList, Upload, BookOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useNavigate } from '@/lib/router-compat';
 import { useAIQuota } from '@/hooks/useAIQuota';
@@ -241,6 +242,15 @@ const Index = () => {
                 </button>
               )}
               <SettingsPanel />
+              <Link
+                to="/guide"
+                title="官方用户指南（中文版）"
+                aria-label="官方用户指南"
+                className="p-2 rounded-lg hover:bg-muted transition-colors text-muted-foreground flex items-center gap-1.5 shrink-0 focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <BookOpen className="w-5 h-5" aria-hidden="true" />
+                <span className="text-xs hidden sm:inline">用户指南</span>
+              </Link>
               <LanguageSelector />
             </div>
           </header>

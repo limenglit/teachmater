@@ -1,3 +1,8 @@
+# Official user guide
+- [x] Add a public Chinese official guide with a chapter directory and verified classroom workflows.
+- [x] Place the homepage entry between Settings and Language selection without loading guide text into the homepage.
+- [x] Build check passed; browser verified entry order, desktop/mobile chapter navigation, return to workspace and direct reload without runtime errors.
+
 # Seat history class linking and cloud recovery
 - [x] Tag saves from all seven seating scenes with the active class; provide per-page filtering, class badges and an all-classes toggle.
 - [x] Merge instead of overwriting local/cloud histories, incrementally backfill on scene visits/sign-in, deduplicate concurrent syncs and keep local quota failures from blocking cloud saves.
