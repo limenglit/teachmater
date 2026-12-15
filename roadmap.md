@@ -1,4 +1,6 @@
 # Official user guide
+- [x] Add a semantic-token HTML promotional poster before the manual, with four feature cards, official-site QR and workspace/manual actions.
+- [x] Browser verified poster-first order, QR display, desktop/mobile layouts, workspace navigation and manual jump without runtime errors; build passed.
 - [x] Add a public Chinese official guide with a chapter directory and verified classroom workflows.
 - [x] Place the homepage entry between Settings and Language selection without loading guide text into the homepage.
 - [x] Build check passed; browser verified entry order, desktop/mobile chapter navigation, return to workspace and direct reload without runtime errors.

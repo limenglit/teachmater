@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ArrowLeft, BookOpen } from 'lucide-react';
+import GuidePoster from '@/components/GuidePoster';
 
 const sections = [
   {
@@ -98,7 +99,8 @@ function OfficialGuide() {
         </div>
       </header>
       <main className="max-w-6xl mx-auto px-4 py-8 sm:px-8 sm:py-12">
-        <div className="border-b border-border pb-8 mb-8">
+        <GuidePoster />
+        <div id="official-manual" className="scroll-mt-20 border-b border-border pb-8 mb-8">
           <p className="flex items-center gap-2 text-sm text-primary mb-3"><BookOpen className="w-5 h-5" aria-hidden="true" />教创搭子 · 官方文档</p>
           <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight">官方用户指南</h1>
           <p className="mt-4 max-w-2xl text-muted-foreground leading-7">从课前名单与排座，到课中扫码互动，再到课后导出留档。按真实教学流程，找到下一步操作。</p>
