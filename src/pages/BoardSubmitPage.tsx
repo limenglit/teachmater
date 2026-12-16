@@ -7,14 +7,15 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/hooks/use-toast';
 import {
-  CheckCircle2, Lock, Send, User, Paperclip, X, Search, Plus,
+  CheckCircle2, Lock, Send, User, Users, Paperclip, X, Search, Plus,
   Heart, MessageCircle, ChevronDown, RefreshCw, Mic, Square,
 } from 'lucide-react';
-import type { Board, BoardCard } from '@/components/BoardPanel';
+import type { Board } from '@/components/BoardPanel';
 import { getFileCategory, getCardType, getDocIcon, getCodeIcon, getCodeLanguage, ACCEPT_ALL_MEDIA } from '@/lib/board-file-utils';
 import { compressImage, validateFile, UPLOAD_CONFIG } from '@/lib/upload-queue';
 import { uploadBoardMediaFile } from '@/lib/board-media-upload';
-import BoardCardItem from '@/components/board/BoardCardItem';
+import StudentClassWall from '@/components/board/StudentClassWall';
+import { boardThumbUrl } from '@/lib/board-thumb';
 import { getBoardAuthorTokenHash } from '@/lib/board-author-token';
 import { useUploadProgress, UploadProgressPanel } from '@/components/board/UploadProgressPanel';
 import { prefetchOr, retryRead } from '@/lib/student-route';
@@ -45,8 +46,9 @@ export default function BoardSubmitPage() {
   const [showManualInput, setShowManualInput] = useState(false);
 
   /* ── browse state ── */
-  const [cards, setCards] = useState<BoardCard[]>([]);
-  const [cardsLoading, setCardsLoading] = useState(false);
+  // 全班作品只在学生主动点开时才读取（不订阅实时、不自动拉图）。
+  const [wallOpen, setWallOpen] = useState(false);
+  const [wallNonce, setWallNonce] = useState(0);
   const [filterColumn, setFilterColumn] = useState<string>('');
 
   /* ── submit sheet state ── */
@@ -60,7 +62,7 @@ export default function BoardSubmitPage() {
   const [submitted, setSubmitted] = useState(false);
   const [hasSubmittedBefore, setHasSubmittedBefore] = useState(false);
   const [myCards, setMyCards] = useState<any[]>([]);
-  const [myOpen, setMyOpen] = useState(false);
+  const [myOpen, setMyOpen] = useState(true);
   const [mediaUrl, setMediaUrl] = useState('');
   const [fileName, setFileName] = useState('');
   const [fileCategory, setFileCategory] = useState<'image' | 'video' | 'audio' | 'code' | 'document'>('image');
@@ -124,21 +126,6 @@ export default function BoardSubmitPage() {
     return () => { alive = false; };
   }, [boardId, reloadKey]);
 
-  /* ── Load cards once nickname confirmed ── */
-  const loadCards = useCallback(async () => {
-    if (!boardId) return;
-    setCardsLoading(true);
-    const { data } = await supabase
-      .from('board_cards')
-      .select('id, board_id, author_nickname, content, card_type, media_url, url, color, column_id, position_x, position_y, sort_order, is_pinned, is_approved, likes_count, created_at')
-      .eq('board_id', boardId)
-      .eq('is_approved', true)
-      .order('created_at', { ascending: false })
-      .limit(200);
-    if (data) setCards(data as BoardCard[]);
-    setCardsLoading(false);
-  }, [boardId]);
-
   /* ── One-submission-per-student check ── */
   const allowMultiple = !!(board as any)?.allow_multiple_submissions;
   const loadMyCards = useCallback(async () => {
@@ -181,11 +168,10 @@ export default function BoardSubmitPage() {
       return;
     }
     toast({ title: t('board.cancelled') });
-    setCards(prev => prev.filter(c => c.id !== cardId));
     await loadMyCards();
-    await loadCards();
+    setWallNonce(n => n + 1);
     if (reupload) setShowSubmit(true);
-  }, [boardId, nickname, t, loadMyCards, loadCards]);
+  }, [boardId, nickname, t, loadMyCards]);
 
   /* ── Pull-to-refresh ── */
   const feedRef = useRef<HTMLDivElement>(null);
@@ -214,45 +200,13 @@ export default function BoardSubmitPage() {
     if (pullStartY.current === null) return;
     if (pullDistance >= PULL_THRESHOLD && !refreshing) {
       setRefreshing(true);
-      await loadCards();
+      await loadMyCards();
+      setWallNonce(n => n + 1);
       setRefreshing(false);
     }
     pullStartY.current = null;
     setPullDistance(0);
-  }, [pullDistance, refreshing, loadCards]);
-
-  useEffect(() => {
-    if (!nicknameConfirmed || !boardId) return;
-    loadCards();
-
-    // Realtime subscribe
-    const channel = supabase
-      .channel(`board-mobile-${boardId}`)
-      .on('postgres_changes', {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'board_cards',
-        filter: `board_id=eq.${boardId}`,
-      }, (payload) => {
-        const newCard = payload.new as BoardCard;
-        if (newCard.is_approved) {
-          setCards(prev => {
-            if (prev.find(c => c.id === newCard.id)) return prev;
-            return [newCard, ...prev];
-          });
-        }
-      })
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
-  }, [nicknameConfirmed, boardId, loadCards]);
-
-  /* ── Like handler ── */
-  const handleLike = async (cardId: string) => {
-    const token = localStorage.getItem('creator_token') || `anon-${boardId}`;
-    await supabase.from('board_likes').insert({ card_id: cardId, liker_token: token });
-    setCards(prev => prev.map(c => c.id === cardId ? { ...c, likes_count: c.likes_count + 1 } : c));
-  };
+  }, [pullDistance, refreshing, loadMyCards]);
 
   /* ── Nickname helpers ── */
   const confirmNickname = () => {
@@ -771,7 +725,6 @@ export default function BoardSubmitPage() {
   }
 
   /* ── Filtered cards ── */
-  const displayCards = filterColumn ? cards.filter(c => c.column_id === filterColumn) : cards;
   const columns = Array.isArray(board.columns) ? board.columns as string[] : [];
 
   /* ── Main browse + FAB UI ── */
@@ -787,14 +740,12 @@ export default function BoardSubmitPage() {
                 <User className="w-3 h-3" />{nickname}
               </span>
               <button onClick={() => { setNicknameConfirmed(false); setShowManualInput(false); }} className="text-primary hover:underline">{t('common.edit')}</button>
-              <span className="text-muted-foreground">·</span>
-              <span>{cards.length} {t('board.cardTypeText')}</span>
             </div>
           </div>
         </div>
 
         {/* Column filter tabs (storyboard or kanban) */}
-        {columns.length > 1 && (
+        {wallOpen && columns.length > 1 && (
           <div className="flex gap-1.5 mt-2 overflow-x-auto pb-1 -mx-1 px-1 scrollbar-none">
             <button
               onClick={() => setFilterColumn('')}
@@ -868,7 +819,7 @@ export default function BoardSubmitPage() {
                       </div>
                     </div>
                     {mc.media_url && mc.card_type === 'image' && (
-                      <img src={mc.media_url} alt="" className="w-12 h-12 rounded-lg object-cover shrink-0" />
+                      <img src={boardThumbUrl(mc.media_url, 128) ?? mc.media_url} alt="" loading="lazy" width={48} height={48} className="w-12 h-12 rounded-lg object-cover shrink-0 bg-muted" />
                     )}
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -909,25 +860,19 @@ export default function BoardSubmitPage() {
           )}
         </div>
 
-        {cardsLoading && cards.length === 0 && (
-          <div className="text-center text-muted-foreground text-sm py-12">{t('common.loading')}</div>
+        {/* ── Whole-class wall: fetched only on demand ── */}
+        <button
+          data-testid="class-wall-toggle"
+          onClick={() => setWallOpen(o => !o)}
+          aria-expanded={wallOpen}
+          className="w-full h-11 rounded-xl border border-border bg-card text-sm font-medium text-foreground inline-flex items-center justify-center gap-2"
+        >
+          <Users className="w-4 h-4 text-primary" />
+          {wallOpen ? t('board.hideClassWall') : t('board.viewClassWall')}
+        </button>
+        {wallOpen && boardId && (
+          <StudentClassWall boardId={boardId} filterColumn={filterColumn} refreshNonce={wallNonce} />
         )}
-        {!cardsLoading && displayCards.length === 0 && (
-          <div className="text-center py-16 space-y-2">
-            <div className="text-4xl">📝</div>
-            <p className="text-sm text-muted-foreground">{t('board.mobileEmptyHint')}</p>
-          </div>
-        )}
-        {displayCards.map(card => (
-          <BoardCardItem
-            key={card.id}
-            card={card}
-            onManage={() => {}}
-            onLike={handleLike}
-            isCreator={false}
-            isCloud={true}
-          />
-        ))}
       </div>
 
       {/* ── FAB ── */}
