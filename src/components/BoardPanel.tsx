@@ -6,7 +6,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/hooks/use-toast';
-import { Plus, Trash2, Settings, Lock, Unlock, Eye, QrCode, Download, Play, ArrowLeft, LayoutGrid, Clock, PenBox, Cloud as CloudIcon, FileText, Users, Clapperboard, Archive, Loader2, Palette, ExternalLink, Pencil, Check, X } from 'lucide-react';
+import { Plus, Trash2, Settings, Lock, Unlock, Eye, QrCode, Download, Play, ArrowLeft, LayoutGrid, Clock, PenBox, Cloud as CloudIcon, FileText, Users, Clapperboard, Archive, Loader2, Palette, ExternalLink, Pencil, Check, X, Filter } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import BoardWallView from './board/BoardWallView';
 import BoardTimelineView from './board/BoardTimelineView';
@@ -22,9 +22,10 @@ import { downloadQrFromContainer } from '@/lib/qr-download';
 import QRActionPanel from '@/components/qr/QRActionPanel';
 import { loadLastGroups } from '@/lib/teamwork-local';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { fetchClassLibrary } from '@/lib/class-library-fetch';
+import { fetchClassLibrary, fetchClassDirectory, fetchClassRosterNames } from '@/lib/class-library-fetch';
+import { BOARD_LIST_COLUMNS, BOARD_LIST_PAGE_SIZE, applyBoardNames, keepLoadedNames, mergeBoardLists, readBoardListCache, writeBoardListCache, type BoardListRow } from '@/lib/board-list-cache';
 import { filterHistorySessions, type HistoryFilterClass } from '@/lib/seat-checkin-history-filter';
-import AdminPagination, { paginate } from '@/components/admin/AdminPagination';
+import AdminPagination, { paginate, totalPages } from '@/components/admin/AdminPagination';
 import { applyCardAction, likeCardLocal, sortCards } from '@/lib/board-utils';
 import { applyCardEvents, createCardEventBatcher } from '@/lib/board-card-batch';
 import { getLikerToken, markLiked } from '@/lib/board-like';
@@ -151,6 +152,17 @@ export default function BoardPanel() {
   const [boardPage, setBoardPage] = useState(1);
   const [boardPageSize, setBoardPageSize] = useState(10);
   const [filterClassId, setFilterClassId] = useState<string>('all');
+  // The class filter loads nothing until the teacher opens it.
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [directoryState, setDirectoryState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [filterNamesLoading, setFilterNamesLoading] = useState(false);
+  const rosterLoadedIds = useRef(new Set<string>());
+  const filterClassesRef = useRef<HistoryFilterClass[]>([]);
+  filterClassesRef.current = filterClasses;
+  const boardNamesLoaded = useRef(false);
+  const boardLoadSeq = useRef(0);
+  const boardsLoadedFor = useRef<string | null>(null);
+  const cacheOwner = user?.id ?? 'guest';
 
   const activeClassId = useActiveClassId();
   useEffect(() => { activeBoardRef.current = activeBoard; }, [activeBoard]);
@@ -162,7 +174,12 @@ export default function BoardPanel() {
     } else {
       setBoards(getLocalBoards());
     }
-  }, [isCloud, activeClassId]);
+  }, [isCloud, activeClassId, user?.id]);
+
+  // Keep the local copy in step with creates, renames and deletes.
+  useEffect(() => {
+    if (isCloud && boardsLoadedFor.current === cacheOwner) writeBoardListCache(cacheOwner, boards);
+  }, [boards, cacheOwner, isCloud]);
 
   useEffect(() => {
     if (!activeBoard) return;
@@ -188,32 +205,60 @@ export default function BoardPanel() {
   }, []);
 
   const loadCloudBoards = async () => {
-    setLoading(true);
-    // For logged-in users, load boards by user_id; also load boards by creator_token for backwards compat
-    const tokens = getCreatorTokens();
-    const tokenValues = Object.values(tokens);
-    
-    let allBoards: Board[] = [];
-    
-    if (user) {
-      await syncGuestContent(user.id);
-      const { data } = await (supabase.from('boards').select('*') as any).eq('user_id', user.id).order('created_at', { ascending: false });
-      if (data) allBoards = data as any[];
-    }
-    
-    // Also load boards matched by creator_token (for migration)
-    if (tokenValues.length > 0) {
-      const { data } = await (supabase as any).rpc('get_boards_by_tokens', { p_tokens: tokenValues });
-      if (data) {
-        for (const b of data as any[]) {
-          if (!allBoards.find(ab => ab.id === b.id)) allBoards.push(b);
+    const seq = ++boardLoadSeq.current;
+    const owner = cacheOwner;
+    boardsLoadedFor.current = null;
+    boardNamesLoaded.current = false;
+    // Show the last known list at once, then refresh it in the background.
+    const cached = readBoardListCache(owner);
+    setBoards(cached as Board[]);
+    setLoading(cached.length === 0);
+    try {
+      let allBoards: BoardListRow[] = [];
+      if (user) {
+        // Binding guest-made content to the account must not hold up the list;
+        // those boards still appear through the creator-token lookup below.
+        void syncGuestContent(user.id).catch(() => {});
+        for (let from = 0; ;) {
+          const { data, error } = await (supabase.from('boards').select(BOARD_LIST_COLUMNS) as any)
+            .eq('user_id', user.id)
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, from + BOARD_LIST_PAGE_SIZE - 1);
+          if (error) throw error;
+          if (seq !== boardLoadSeq.current) return;
+          const page = (data || []) as BoardListRow[];
+          allBoards = allBoards.concat(page);
+          // Without a local copy, the first page is shown as soon as it arrives.
+          if (cached.length === 0 && page.length > 0) {
+            const partial = allBoards;
+            setBoards(prev => keepLoadedNames(prev, partial) as Board[]);
+            setLoading(false);
+          }
+          if (page.length === 0) break;
+          from += page.length;
+          if (page.length < BOARD_LIST_PAGE_SIZE) break;
         }
       }
+
+      // Boards known only by a creator token on this device (guest / older boards).
+      const known = new Set(allBoards.map(b => b.id));
+      const tokenValues = Object.entries(getCreatorTokens()).filter(([id]) => !known.has(id)).map(([, token]) => token);
+      if (tokenValues.length > 0) {
+        const { data } = await (supabase as any).rpc('get_boards_by_tokens', { p_tokens: tokenValues }).select(BOARD_LIST_COLUMNS);
+        if (seq !== boardLoadSeq.current) return;
+        if (data) allBoards = mergeBoardLists(allBoards, data as BoardListRow[]);
+      }
+
+      allBoards = await filterByActiveClass('board', allBoards as any[]) as any[];
+      if (seq !== boardLoadSeq.current) return;
+      boardsLoadedFor.current = owner;
+      setBoards(prev => keepLoadedNames(prev, allBoards) as Board[]);
+    } catch {
+      // Keep whatever is on screen (the local copy) when the refresh fails.
+    } finally {
+      if (seq === boardLoadSeq.current) setLoading(false);
     }
-    
-    allBoards = await filterByActiveClass('board', allBoards as any[]) as any[];
-    setBoards(allBoards as Board[]);
-    setLoading(false);
   };
 
   const createBoard = async () => {
@@ -256,12 +301,28 @@ export default function BoardPanel() {
     }
   };
 
+  const loadBoardNames = async (board: Board) => {
+    try {
+      const token = getCreatorToken(board.id) || board.creator_token;
+      const { data } = token
+        ? await (supabase as any).rpc('get_boards_by_tokens', { p_tokens: [token] }).select('id, student_names')
+        : await (supabase.from('boards').select('id, student_names') as any).eq('id', board.id);
+      const row = ((data || []) as any[]).find(r => r.id === board.id);
+      if (!row) return;
+      const names = new Map<string, string[]>([[board.id, (row.student_names || []) as string[]]]);
+      setActiveBoard(prev => (prev ? applyBoardNames([prev], names)[0] ?? prev : prev));
+      setBoards(prev => applyBoardNames(prev, names));
+    } catch { /* roster stays unknown; saving settings leaves it untouched */ }
+  };
+
   const openBoard = async (board: Board) => {
     // Ensure creator token is saved locally for boards owned by current user
     if (user && (board as any).user_id === user.id && !getCreatorToken(board.id)) {
       saveCreatorToken(board.id, board.creator_token);
     }
     setActiveBoard(board);
+    // List rows carry no roster; fetch this board's while the cards load.
+    if (isCloud && board.student_names === undefined) void loadBoardNames(board);
     if (isCloud) {
       const { data } = await supabase.from('board_cards').select('id, board_id, author_nickname, content, card_type, media_url, url, color, column_id, position_x, position_y, sort_order, is_pinned, is_approved, likes_count, created_at').eq('board_id', board.id).order('sort_order', { ascending: true });
       setCards((data as any[] || []) as BoardCard[]);
@@ -296,7 +357,8 @@ export default function BoardPanel() {
           p_board_id: activeBoard.id,
           p_token: token,
           [`p_${key}`]: value,
-          p_student_names: updated.student_names ?? [],
+          // Omitted while the roster is still unknown, so the saved one is kept.
+          p_student_names: updated.student_names,
         } as any);
       }
     } else {
@@ -334,7 +396,7 @@ export default function BoardPanel() {
         p_background_color: patch.background_color,
         p_banned_words: patch.banned_words,
         p_allow_multiple_submissions: patch.allow_multiple_submissions,
-        p_student_names: patch.student_names ?? activeBoard.student_names ?? [],
+        p_student_names: patch.student_names ?? activeBoard.student_names,
       } as any);
 
       if (error) {
@@ -673,22 +735,62 @@ export default function BoardPanel() {
     };
   }, [isCloud, activeBoard?.id]);
 
-  // 加载班级库用于白板历史过滤（登录用户）
-  useEffect(() => {
-    if (!user || !isCloud) return;
-    let mounted = true;
-    void fetchClassLibrary().then(({ colleges, classes, classStudents }) => {
-      if (!mounted) return;
+  // 班级筛选：展开时才读取学院/班级目录（不含学生名单）
+  const openClassFilter = async () => {
+    setFilterOpen(true);
+    if (!user || directoryState === 'loading' || directoryState === 'ready') return;
+    setDirectoryState('loading');
+    try {
+      const { colleges, classes } = await fetchClassDirectory();
       setFilterColleges(colleges);
-      setFilterClasses(classes.map(c => ({
-        id: c.id,
-        name: c.name,
-        college_id: c.college_id,
-        students: classStudents.filter(s => s.class_id === c.id).map(s => s.name),
-      })));
-    }).catch(() => {});
-    return () => { mounted = false; };
-  }, [user, isCloud]);
+      setFilterClasses(classes.map(c => ({ id: c.id, name: c.name, college_id: c.college_id, students: [] })));
+      setDirectoryState('ready');
+    } catch {
+      setDirectoryState('error');
+    }
+  };
+
+  // 选定学院/班级后，才读取所选班级的名单与各白板关联的名单，用于名单重叠匹配
+  useEffect(() => {
+    if (!user || directoryState !== 'ready') return;
+    if (filterCollegeId === 'all' && filterClassId === 'all') return;
+    const missing = filterClassesRef.current
+      .filter(c => (filterClassId !== 'all' ? c.id === filterClassId : c.college_id === filterCollegeId))
+      .map(c => c.id)
+      .filter(id => !rosterLoadedIds.current.has(id));
+    const needBoardNames = !boardNamesLoaded.current;
+    if (missing.length === 0 && !needBoardNames) return;
+    let cancelled = false;
+    setFilterNamesLoading(true);
+    const loadRosters = async () => {
+      if (missing.length === 0) return;
+      const rosters = await fetchClassRosterNames(missing);
+      if (cancelled) return;
+      missing.forEach(id => rosterLoadedIds.current.add(id));
+      setFilterClasses(prev => prev.map(c => (rosters[c.id] ? { ...c, students: rosters[c.id] ?? [] } : c)));
+    };
+    const loadNames = async () => {
+      if (!needBoardNames) return;
+      const names = new Map<string, string[]>();
+      for (let from = 0; ;) {
+        const { data, error } = await (supabase.from('boards').select('id, student_names') as any)
+          .eq('user_id', user.id).order('id', { ascending: true }).range(from, from + 199);
+        if (error) throw error;
+        const page = (data || []) as Array<{ id: string; student_names: string[] | null }>;
+        for (const r of page) names.set(r.id, r.student_names || []);
+        if (page.length === 0) break;
+        from += page.length;
+        if (page.length < 200) break;
+      }
+      if (cancelled) return;
+      boardNamesLoaded.current = true;
+      setBoards(prev => applyBoardNames(prev, names));
+    };
+    void Promise.all([loadRosters(), loadNames()])
+      .catch(() => { /* title and class-tag matches still apply */ })
+      .finally(() => { if (!cancelled) setFilterNamesLoading(false); });
+    return () => { cancelled = true; };
+  }, [user, directoryState, filterCollegeId, filterClassId]);
 
   const filterClassOptions = filterCollegeId === 'all'
     ? filterClasses
@@ -708,21 +810,28 @@ export default function BoardPanel() {
       .filter((b, i, arr) => arr.findIndex(x => x.id === b.id) === i);
 
   // 白板历史分页：超过10条自动分页，每页数量可选
-  const pagedBoards = paginate(filteredBoards, boardPage, boardPageSize);
-  useEffect(() => { setBoardPage(1); }, [filterCollegeId, filterClassId, boardPageSize, boards.length]);
+  // The list can grow while it refreshes, so the page is clamped rather than reset.
+  const currentBoardPage = Math.min(boardPage, totalPages(filteredBoards.length, boardPageSize));
+  const pagedBoards = paginate(filteredBoards, currentBoardPage, boardPageSize);
+  useEffect(() => { setBoardPage(1); }, [filterCollegeId, filterClassId, boardPageSize]);
 
   // Load classes for roster selection
   const loadClassesForSelect = async () => {
     if (!user) return;
-    const { data: colleges } = await supabase.from('colleges').select('id, name').eq('user_id', user.id);
-    const { data: classes } = await supabase.from('classes').select('id, name, college_id').eq('user_id', user.id);
-    const { data: classStudents } = await supabase.from('class_students').select('class_id, name').eq('user_id', user.id);
-    if (!classes) return;
+    // Read to the end in pages; a single request stops at 1000 students.
+    let library: Awaited<ReturnType<typeof fetchClassLibrary>>;
+    try { library = await fetchClassLibrary(); } catch { return; }
+    const { colleges, classes, classStudents } = library;
+    const namesByClass = new Map<string, string[]>();
+    for (const st of classStudents) {
+      const list = namesByClass.get(st.class_id);
+      if (list) list.push(st.name); else namesByClass.set(st.class_id, [st.name]);
+    }
     const result = classes.map(cls => ({
       id: cls.id,
       name: cls.name,
-      collegeName: colleges?.find(c => c.id === cls.college_id)?.name || '',
-      students: (classStudents || []).filter(s => s.class_id === cls.id).map(s => s.name),
+      collegeName: colleges.find(c => c.id === cls.college_id)?.name || '',
+      students: namesByClass.get(cls.id) || [],
     }));
     setClassesForSelect(result);
   };
@@ -1320,8 +1429,25 @@ export default function BoardPanel() {
         )}
 
         {/* 按学校/班级过滤白板历史 */}
-        {isCloud && filterClasses.length > 0 && boards.length > 0 && (
-          <div className="flex items-center gap-2 mb-4 flex-wrap">
+        {isCloud && user && boards.length > 0 && !filterOpen && (
+          <Button data-testid="board-filter-open" variant="outline" size="sm" className="h-8 gap-1.5 text-xs mb-4" onClick={openClassFilter}>
+            <Filter className="w-3.5 h-3.5" /> {t('seatCheckinDialog.filterByClass') || '按班级筛选'}
+          </Button>
+        )}
+        {isCloud && user && boards.length > 0 && filterOpen && directoryState !== 'ready' && (
+          <div data-testid="board-filter-status" className="flex items-center gap-2 mb-4 text-xs text-muted-foreground h-8">
+            {directoryState === 'error' ? (
+              <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={openClassFilter}>班级读取失败，点击重试</Button>
+            ) : (
+              <><Loader2 className="w-3.5 h-3.5 animate-spin" /> {t('common.loading')}</>
+            )}
+          </div>
+        )}
+        {isCloud && user && boards.length > 0 && filterOpen && directoryState === 'ready' && filterClasses.length === 0 && (
+          <p className="text-xs text-muted-foreground mb-4">班级库中还没有班级，添加班级后即可按班级筛选。</p>
+        )}
+        {isCloud && user && filterOpen && directoryState === 'ready' && filterClasses.length > 0 && boards.length > 0 && (
+          <div data-testid="board-filter-bar" className="flex items-center gap-2 mb-4 flex-wrap">
             <span className="text-xs text-muted-foreground">{t('seatCheckinDialog.filterByClass') || '按班级筛选'}:</span>
             <Select value={filterCollegeId} onValueChange={(v) => { setFilterCollegeId(v); setFilterClassId('all'); }}>
               <SelectTrigger className="h-8 w-[140px] text-xs">
@@ -1347,7 +1473,8 @@ export default function BoardPanel() {
             </Select>
             {(filterCollegeId !== 'all' || filterClassId !== 'all') && (
               <>
-                <span className="text-xs text-muted-foreground">{filteredBoards.length}/{boards.length}</span>
+                <span data-testid="board-filter-count" className="text-xs text-muted-foreground">{filteredBoards.length}/{boards.length}</span>
+                {filterNamesLoading && <Loader2 data-testid="board-filter-names-loading" className="w-3.5 h-3.5 animate-spin text-muted-foreground" />}
                 <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => { setFilterCollegeId('all'); setFilterClassId('all'); }}>
                   {t('seatCheckinDialog.clearFilter') || '清除筛选'}
                 </Button>
@@ -1357,7 +1484,11 @@ export default function BoardPanel() {
         )}
 
         {/* Board list - grid layout */}
-        {boards.length === 0 ? (
+        {boards.length === 0 && loading ? (
+          <div data-testid="board-list-loading" className="flex items-center justify-center gap-2 py-20 text-sm text-muted-foreground">
+            <Loader2 className="w-4 h-4 animate-spin" /> {t('common.loading')}
+          </div>
+        ) : boards.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <div className="w-28 h-28 mb-6 rounded-full bg-primary/5 flex items-center justify-center">
               <svg viewBox="0 0 80 80" className="w-16 h-16 text-primary/40">
@@ -1377,7 +1508,7 @@ export default function BoardPanel() {
             </p>
           </div>
         ) : (
-          filteredBoards.length === 0 ? (
+          filteredBoards.length === 0 && !filterNamesLoading ? (
             <div className="text-center text-sm text-muted-foreground py-12">
               {t('seatCheckinDialog.noMatch') || '没有匹配该班级的白板记录'}
             </div>
@@ -1419,7 +1550,7 @@ export default function BoardPanel() {
           </div>
           <AdminPagination
             total={filteredBoards.length}
-            page={boardPage}
+            page={currentBoardPage}
             pageSize={boardPageSize}
             onPageChange={setBoardPage}
             onPageSizeChange={setBoardPageSize}

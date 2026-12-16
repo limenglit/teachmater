@@ -44,3 +44,36 @@ export async function fetchClassLibrary(): Promise<{
   ]);
   return { colleges, classes, classStudents };
 }
+
+/** Colleges and classes only: the light directory for class filters. */
+export async function fetchClassDirectory(): Promise<{ colleges: LibraryCollege[]; classes: LibraryClass[] }> {
+  const [colleges, classes] = await Promise.all([
+    fetchAllPages<LibraryCollege>('colleges', 'id, name'),
+    fetchAllPages<LibraryClass>('classes', 'id, name, college_id'),
+  ]);
+  return { colleges, classes };
+}
+
+/** Student names for the given classes only, read to the end in pages. */
+export async function fetchClassRosterNames(classIds: string[]): Promise<Record<string, string[]>> {
+  const result: Record<string, string[]> = {};
+  for (const id of classIds) result[id] = [];
+  for (let i = 0; i < classIds.length; i += 40) {
+    const chunk = classIds.slice(i, i + 40);
+    for (let from = 0; ;) {
+      const { data, error } = await supabase
+        .from('class_students')
+        .select('class_id, name')
+        .in('class_id', chunk)
+        .order('id', { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
+      if (error) throw error;
+      const page = (data || []) as Array<{ class_id: string; name: string }>;
+      for (const s of page) (result[s.class_id] ??= []).push(s.name);
+      if (page.length === 0) break;
+      from += page.length;
+      if (page.length < PAGE_SIZE) break;
+    }
+  }
+  return result;
+}

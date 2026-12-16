@@ -91,3 +91,8 @@
 - [x] Realtime card inserts/updates/deletes are queued for 300ms and applied in one list update; approved/sorted cards are memoized.
 - [x] Image cards reserve a fixed 160px slot and fade in, so loading pictures no longer move other cards.
 - [x] Passed 35 tests; signed-in browser showed 30 submissions in one screen update and no card movement after 8 delayed images loaded. Temporary board removed; not published. Student-page and upload changes (plans 1, 3, 4) not started.
+
+# Board history on-demand loading
+- [x] Board list reads light columns in pages, shows a per-account local copy first and refreshes in the background; a board's roster is fetched when it is opened, and settings saves leave an unloaded roster untouched.
+- [x] Class filter is collapsed by default: opening it reads colleges/classes only; choosing a college/class reads those rosters and board rosters. The roster-link dialog now reads the class library to the end instead of stopping at 1000 students.
+- [x] Passed board tests; signed-in browser: 0 class/student requests on entry, list from local copy in ~0.36s with the server held back, one roster request for the chosen class (6/269), board opened in ~60ms. No cloud rows changed; not published. Plans 1 and 3 not started.
