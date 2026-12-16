@@ -86,3 +86,8 @@
 - [x] Added a per-account, 60-second in-memory cache for the directory, counts and viewed class rosters; fresh entries render without requests, while stale entries remain visible during silent revalidation.
 - [x] Directory edits/reorders and student edits update the cache; imports and count changes invalidate the affected data. Progressive loading, retry and late-response protection remain intact.
 - [x] Passed 9 focused tests covering repeat-open, account isolation, TTL and stale revalidation. Signed-in browser reopened real directory/counts and a 32-student roster with zero repeated requests and no runtime errors; no cloud rows changed. Not published.
+
+# Board wall burst handling (teacher screen)
+- [x] Realtime card inserts/updates/deletes are queued for 300ms and applied in one list update; approved/sorted cards are memoized.
+- [x] Image cards reserve a fixed 160px slot and fade in, so loading pictures no longer move other cards.
+- [x] Passed 35 tests; signed-in browser showed 30 submissions in one screen update and no card movement after 8 delayed images loaded. Temporary board removed; not published. Student-page and upload changes (plans 1, 3, 4) not started.

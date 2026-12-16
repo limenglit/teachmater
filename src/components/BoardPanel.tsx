@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useStudents } from '@/contexts/StudentContext';
@@ -25,7 +25,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { fetchClassLibrary } from '@/lib/class-library-fetch';
 import { filterHistorySessions, type HistoryFilterClass } from '@/lib/seat-checkin-history-filter';
 import AdminPagination, { paginate } from '@/components/admin/AdminPagination';
-import { applyCardAction, likeCardLocal } from '@/lib/board-utils';
+import { applyCardAction, likeCardLocal, sortCards } from '@/lib/board-utils';
+import { applyCardEvents, createCardEventBatcher } from '@/lib/board-card-batch';
 import { getLikerToken, markLiked } from '@/lib/board-like';
 import { getShareOrigin } from '@/lib/share-origin';
 import { syncGuestContent } from '@/lib/guest-content-sync';
@@ -592,6 +593,10 @@ export default function BoardPanel() {
     let reconnectTimer: number | undefined;
     let retry = 0;
     let busy = false;
+    // A burst of submissions becomes one list update instead of one per card.
+    const batcher = createCardEventBatcher(events => {
+      if (!disposed) setCards(prev => applyCardEvents(prev, events));
+    });
 
     const poll = async () => {
       if (busy || document.hidden || disposed) return;
@@ -622,16 +627,13 @@ export default function BoardPanel() {
       const ch = supabase
         .channel(`board-cards-${boardId}-${Date.now()}`)
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'board_cards', filter: `board_id=eq.${boardId}` }, (payload) => {
-          setCards(prev => {
-            if (prev.find(c => c.id === (payload.new as any).id)) return prev;
-            return [...prev, payload.new as any as BoardCard];
-          });
+          batcher.push({ type: 'insert', card: payload.new as any as BoardCard });
         })
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'board_cards', filter: `board_id=eq.${boardId}` }, (payload) => {
-          setCards(prev => prev.map(c => c.id === (payload.new as any).id ? payload.new as any as BoardCard : c));
+          batcher.push({ type: 'update', card: payload.new as any as BoardCard });
         })
         .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'board_cards', filter: `board_id=eq.${boardId}` }, (payload) => {
-          setCards(prev => prev.filter(c => c.id !== (payload.old as any).id));
+          batcher.push({ type: 'delete', id: (payload.old as any).id });
         })
         .subscribe((status) => {
           if (disposed || ch !== channel) return;
@@ -661,6 +663,7 @@ export default function BoardPanel() {
 
     return () => {
       disposed = true;
+      batcher.dispose();
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (channel) void supabase.removeChannel(channel);
       window.clearInterval(timer);
@@ -737,13 +740,9 @@ export default function BoardPanel() {
     setShowRoster(false);
   };
 
-  const pendingCount = cards.filter(c => !c.is_approved).length;
-  const approvedCards = cards.filter(c => c.is_approved);
-  const sortedCards = [...approvedCards].sort((a, b) => {
-    if (a.is_pinned && !b.is_pinned) return -1;
-    if (!a.is_pinned && b.is_pinned) return 1;
-    return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-  });
+  const pendingCount = useMemo(() => cards.filter(c => !c.is_approved).length, [cards]);
+  // Stable between unrelated re-renders so the card views are not re-laid out.
+  const sortedCards = useMemo(() => sortCards(cards.filter(c => c.is_approved)), [cards]);
   const currentViewMode = activeBoard?.view_mode === 'columns' || activeBoard?.view_mode === 'kanban' || activeBoard?.view_mode === 'map'
     ? 'wall'
     : activeBoard?.view_mode;

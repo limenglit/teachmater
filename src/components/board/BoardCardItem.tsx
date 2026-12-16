@@ -39,6 +39,7 @@ function BoardCardItem({ card, onManage, onLike, isCreator, isCloud }: Props) {
   const [isVideoFullscreen, setIsVideoFullscreen] = useState(false);
   const [isAudioFullscreen, setIsAudioFullscreen] = useState(false);
   const [contentExpanded, setContentExpanded] = useState(false);
+  const [imageReady, setImageReady] = useState(false);
   const [contentCopied, setContentCopied] = useState(false);
   const [contentCopyStatus, setContentCopyStatus] = useState<'idle' | 'success' | 'error'>('idle');
 
@@ -271,13 +272,18 @@ function BoardCardItem({ card, onManage, onLike, isCreator, isCloud }: Props) {
 
       {/* Media rendering based on type */}
       {card.media_url && mediaCategory === 'image' && (
-        <div className="relative mb-2">
+        // Fixed-height slot: the card keeps its size while the picture loads,
+        // so arriving images never re-balance the wall columns.
+        <div data-testid="board-card-image" className="relative mb-2 h-40 rounded-lg overflow-hidden bg-muted">
           <img
+            ref={el => { if (el?.complete && el.naturalWidth > 0) setImageReady(true); }}
             src={card.media_url}
             alt=""
             loading="lazy"
             decoding="async"
-            className="rounded-lg w-full max-h-40 object-cover cursor-zoom-in"
+            className={`w-full h-full object-cover cursor-zoom-in transition-opacity duration-300 ${imageReady ? 'opacity-100' : 'opacity-0'}`}
+            onLoad={() => setImageReady(true)}
+            onError={() => setImageReady(true)}
             onClick={() => setShowImagePreview(true)}
           />
           <button
