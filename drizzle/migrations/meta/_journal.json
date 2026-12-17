@@ -85,6 +85,13 @@
       "when": 1797466327051,
       "tag": "0011_auto_default_ai_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797466780667,
+      "tag": "0012_add_ai_usage_statistics",
+      "breakpoints": true
     }
   ]
 }

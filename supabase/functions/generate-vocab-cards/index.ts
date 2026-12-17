@@ -132,7 +132,7 @@ function defaultDeps(authHeader: string): HandlerDeps {
       return { id: data.user.id };
     },
     consumeQuota: async (userId) => {
-      const { data } = await svc.rpc('consume_ai_quota', { p_user_id: userId });
+      const { data } = await svc.rpc('consume_ai_quota', { p_scene: 'generate-vocab-cards', p_user_id: userId });
       return data !== false;
     },
     callPrimary: callLovableAI,

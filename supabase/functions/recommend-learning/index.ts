@@ -63,7 +63,7 @@ Deno.serve(async (req) => {
         Deno.env.get('SUPABASE_URL')!,
         Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
       );
-      const { data: quotaOk } = await svc.rpc('consume_ai_quota', { p_user_id: userId });
+      const { data: quotaOk } = await svc.rpc('consume_ai_quota', { p_scene: 'recommend-learning', p_user_id: userId });
       if (quotaOk === false) {
         return new Response(JSON.stringify({ error: 'AI 配额已用尽' }), {
           status: 429,

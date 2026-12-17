@@ -112,6 +112,37 @@ export type Database = {
         }
         Relationships: []
       }
+      ai_usage_daily: {
+        Row: {
+          count: number
+          id: string
+          quota_source: string
+          scene: string
+          updated_at: string
+          used_on: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          count: number
+          id?: string
+          quota_source: string
+          scene: string
+          updated_at?: string
+          used_on: string
+          user_id: string
+        }
+        Update: {
+          count?: number
+          id?: string
+          quota_source?: string
+          scene?: string
+          updated_at?: string
+          used_on?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       ai_usage_log: {
         Row: {
           count: number
@@ -1920,6 +1951,17 @@ export type Database = {
         Args: { p_order_id: string }
         Returns: undefined
       }
+      admin_get_ai_usage_stats: {
+        Args: {
+          p_end_date: string
+          p_page?: number
+          p_page_size?: number
+          p_scene?: string
+          p_search?: string
+          p_start_date: string
+        }
+        Returns: Json
+      }
       admin_get_user_ai_credits: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -2025,7 +2067,9 @@ export type Database = {
         Args: { p_board_id: string; p_token: string }
         Returns: undefined
       }
-      consume_ai_quota: { Args: { p_user_id: string }; Returns: boolean }
+      consume_ai_quota:
+        | { Args: { p_user_id: string }; Returns: boolean }
+        | { Args: { p_scene: string; p_user_id: string }; Returns: boolean }
       consume_purchased_ai_credit: {
         Args: Record<PropertyKey, never>
         Returns: boolean

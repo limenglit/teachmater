@@ -103,3 +103,8 @@
 - [x] "View class work" on demand: 24 cards per page, small image previews only
 
 - [x] Auto AI quota: signup/approval write 3 per day, 62 existing users backfilled, registered default restored to 3
+
+# Admin AI usage statistics
+- [x] Successful AI deductions are aggregated by user, UTC billing date and all 15 existing feature scenes, separating daily free, purchased-total and unlimited usage without storing prompts or generated content.
+- [x] Admin AI tab now opens consumption statistics with date/user/scene filters, whole-result summary cards, daily remaining counts and server pagination; original settings remain under 额度配置. Existing 166 uses are preserved as unclassified history.
+- [x] Passed 8 focused tests and signed-in desktop/mobile browser checks for totals, filters, pagination and original settings; real quota-function logging verified with temporary rows removed afterward. Frontend changes are not published.

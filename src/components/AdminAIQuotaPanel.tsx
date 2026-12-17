@@ -5,9 +5,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from '@/hooks/use-toast';
-import { Loader2, Save, Search, Cpu } from 'lucide-react';
+import { Loader2, Save, Search, Cpu, Activity, Settings2 } from 'lucide-react';
 import { REGISTERED_DEFAULT_AI_DAILY_LIMIT } from '@/lib/ai-default-limit';
 import AdminPagination, { paginate } from '@/components/admin/AdminPagination';
+import AdminAIUsageStats from '@/components/AdminAIUsageStats';
 
 interface UserWithLimit {
   user_id: string;
@@ -18,7 +19,7 @@ interface UserWithLimit {
   is_auto?: boolean;
 }
 
-export default function AdminAIQuotaPanel() {
+function AdminAILimitsPanel() {
   const { t } = useLanguage();
   const [users, setUsers] = useState<UserWithLimit[]>([]);
   const [loading, setLoading] = useState(true);
@@ -263,6 +264,24 @@ export default function AdminAIQuotaPanel() {
           onPageSizeChange={size => { setPageSize(size); setPage(1); }}
         />
       </div>
+    </div>
+  );
+}
+
+export default function AdminAIQuotaPanel() {
+  const [view, setView] = useState<'stats' | 'limits'>('stats');
+
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-1 border-b border-border pb-2" aria-label="AI 算力管理视图">
+        <Button size="sm" variant={view === 'stats' ? 'default' : 'ghost'} className="gap-1 text-xs" onClick={() => setView('stats')}>
+          <Activity className="h-3.5 w-3.5" />消耗统计
+        </Button>
+        <Button size="sm" variant={view === 'limits' ? 'default' : 'ghost'} className="gap-1 text-xs" onClick={() => setView('limits')}>
+          <Settings2 className="h-3.5 w-3.5" />额度配置
+        </Button>
+      </div>
+      {view === 'stats' ? <AdminAIUsageStats /> : <AdminAILimitsPanel />}
     </div>
   );
 }

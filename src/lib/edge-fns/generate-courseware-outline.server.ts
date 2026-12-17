@@ -71,7 +71,7 @@ serve(async (req) => {
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
-    const { data: quotaOk } = await svc.rpc("consume_ai_quota", { p_user_id: user.id });
+    const { data: quotaOk } = await svc.rpc("consume_ai_quota", { p_scene: 'generate-courseware-outline', p_user_id: user.id });
     if (quotaOk === false) {
       return new Response(JSON.stringify({ error: "AI quota exceeded" }), {
         status: 429,

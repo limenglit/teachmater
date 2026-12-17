@@ -97,7 +97,7 @@ serve(async (req) => {
     const supabaseClient = createClient(supabaseUrl, serviceRoleKey);
 
     // Server-side AI quota
-    const { data: quotaOk } = await supabaseClient.rpc('consume_ai_quota', { p_user_id: userId });
+    const { data: quotaOk } = await supabaseClient.rpc('consume_ai_quota', { p_scene: 'analyze-barrage', p_user_id: userId });
     if (quotaOk === false) return errorResponse('已达今日 AI 使用上限', 429);
 
     const { data: topic, error: topicError } = await supabaseClient
