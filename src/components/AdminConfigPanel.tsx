@@ -10,6 +10,7 @@ import type { SystemConfig, FeatureFlags, AIFallbackProvider } from '@/contexts/
 import { setSystemRequireSeatAssignmentBeforeCheckin } from '@/lib/seat-checkin-policy';
 import AdminToolkitConfigPanel, { DEFAULT_TOOLKIT_TOOLS, type ToolkitToolFlags, type ToolkitToolId } from './AdminToolkitConfigPanel';
 
+import { normalizeRegisteredAiLimit } from '@/lib/ai-default-limit';
 const FEATURE_KEYS: { key: keyof Omit<FeatureFlags, 'ai_daily_limit'>; emoji: string; labelKey: string }[] = [
   { key: 'random', emoji: '🎲', labelKey: 'tab.random' },
   { key: 'teamwork', emoji: '👥', labelKey: 'tab.teamwork' },
@@ -92,9 +93,15 @@ export default function AdminConfigPanel() {
   const handleSave = async () => {
     if (!configId) return;
     setSaving(true);
+    // 注册用户默认次数不得低于自动配置的 3 次（-1 不限除外）
+    const nextConfig = {
+      ...config,
+      registered: { ...config.registered, ai_daily_limit: normalizeRegisteredAiLimit(config.registered.ai_daily_limit) },
+    };
+    setConfig(nextConfig);
     const { error } = await supabase
       .from('system_config' as any)
-      .update({ config, updated_at: new Date().toISOString() } as any)
+      .update({ config: nextConfig, updated_at: new Date().toISOString() } as any)
       .eq('id', configId);
     setSaving(false);
     if (error) {
@@ -188,6 +195,7 @@ export default function AdminConfigPanel() {
             onChange={e => setAILimit(userType, parseInt(e.target.value) || 0)}
             className="w-20 h-7 text-xs text-center"
             min={-1}
+            onBlur={() => { if (userType === 'registered') setAILimit('registered', normalizeRegisteredAiLimit(config.registered.ai_daily_limit)); }}
           />
           <span className="text-xs text-muted-foreground whitespace-nowrap">
             {config[userType].ai_daily_limit === -1 ? t('sysconfig.unlimited') : t('sysconfig.perDay')}

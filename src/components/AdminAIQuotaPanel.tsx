@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from '@/hooks/use-toast';
 import { Loader2, Save, Search, Cpu } from 'lucide-react';
+import { REGISTERED_DEFAULT_AI_DAILY_LIMIT } from '@/lib/ai-default-limit';
 import AdminPagination, { paginate } from '@/components/admin/AdminPagination';
 
 interface UserWithLimit {
@@ -14,6 +15,7 @@ interface UserWithLimit {
   nickname: string;
   status: string;
   daily_limit: number | null;
+  is_auto?: boolean;
 }
 
 export default function AdminAIQuotaPanel() {
@@ -87,7 +89,7 @@ export default function AdminAIQuotaPanel() {
       toast({ title: t('admin.aiQuota.setFailed'), description: error.message, variant: 'destructive' });
     } else {
       toast({ title: t('admin.aiQuota.setSuccess') });
-      setUsers(prev => prev.map(u => ids.includes(u.user_id) ? { ...u, daily_limit: limit } : u));
+      setUsers(prev => prev.map(u => ids.includes(u.user_id) ? { ...u, daily_limit: limit, is_auto: false } : u));
       setSelected(new Set());
       setBatchLimit('');
     }
@@ -103,7 +105,7 @@ export default function AdminAIQuotaPanel() {
       toast({ title: t('admin.aiQuota.setFailed'), description: error.message, variant: 'destructive' });
     } else {
       toast({ title: t('admin.aiQuota.setSuccess') });
-      setUsers(prev => prev.map(u => u.user_id === userId ? { ...u, daily_limit: limit } : u));
+      setUsers(prev => prev.map(u => u.user_id === userId ? { ...u, daily_limit: limit, is_auto: false } : u));
       setEditingUser(null);
     }
   };
@@ -131,7 +133,7 @@ export default function AdminAIQuotaPanel() {
     const { error } = await supabase.from('user_ai_limits' as any).delete().eq('user_id', userId);
     setSaving(false);
     if (!error) {
-      setUsers(prev => prev.map(u => u.user_id === userId ? { ...u, daily_limit: null } : u));
+      setUsers(prev => prev.map(u => u.user_id === userId ? { ...u, daily_limit: null, is_auto: true } : u));
       toast({ title: t('admin.aiQuota.setSuccess') });
     }
   };
@@ -214,13 +216,17 @@ export default function AdminAIQuotaPanel() {
                 </>
               ) : (
                 <>
-                  <span className={`text-xs px-2 py-0.5 rounded-full ${u.daily_limit != null ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`}>
-                    {u.daily_limit != null ? (u.daily_limit === -1 ? t('sysconfig.unlimited') : `${u.daily_limit} ${t('sysconfig.perDay')}`) : t('admin.aiQuota.noLimit')}
+                  <span data-testid="ai-daily-limit" className="text-xs px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                    {(() => {
+                      const limit = u.daily_limit ?? REGISTERED_DEFAULT_AI_DAILY_LIMIT;
+                      const text = limit === -1 ? t('sysconfig.unlimited') : `${limit} ${t('sysconfig.perDay')}`;
+                      return u.daily_limit == null || u.is_auto ? `${text}（${t('admin.aiQuota.noLimit')}）` : text;
+                    })()}
                   </span>
                   <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { setEditingUser(u.user_id); setEditLimit(String(u.daily_limit ?? '')); }}>
                     {t('admin.aiQuota.individual')}
                   </Button>
-                  {u.daily_limit != null && (
+                  {u.daily_limit != null && !u.is_auto && (
                     <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive" onClick={() => handleResetUser(u.user_id)}>
                       {t('admin.aiQuota.reset')}
                     </Button>

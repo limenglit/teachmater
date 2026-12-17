@@ -1933,6 +1933,7 @@ export type Database = {
         Returns: {
           daily_limit: number
           email: string
+          is_auto: boolean
           nickname: string
           status: string
           user_id: string
@@ -2131,6 +2132,10 @@ export type Database = {
       }
       delete_topic: {
         Args: { p_token: string; p_topic_id: string }
+        Returns: undefined
+      }
+      ensure_default_ai_limit: {
+        Args: { p_user_id: string }
         Returns: undefined
       }
       get_badges_by_token: {

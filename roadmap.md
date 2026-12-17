@@ -101,3 +101,5 @@
 - [x] No live subscription or automatic class-card fetch on the student scan page
 - [x] "My submissions" open by default on top (withdraw / resubmit)
 - [x] "View class work" on demand: 24 cards per page, small image previews only
+
+- [x] Auto AI quota: signup/approval write 3 per day, 62 existing users backfilled, registered default restored to 3

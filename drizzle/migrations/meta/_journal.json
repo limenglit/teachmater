@@ -78,6 +78,13 @@
       "when": 1796479157527,
       "tag": "0010_index_class_students_user_class",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797466327051,
+      "tag": "0011_auto_default_ai_limit",
+      "breakpoints": true
     }
   ]
 }
