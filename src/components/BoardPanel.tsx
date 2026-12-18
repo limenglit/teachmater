@@ -14,6 +14,8 @@ import BoardCanvasView from './board/BoardCanvasView';
 import BoardStoryboardView from './board/BoardStoryboardView';
 import BoardPPTMode from './board/BoardPPTMode';
 import BoardCardForm from './board/BoardCardForm';
+import { BoardRosterContext } from './board/BoardRosterContext';
+import { rosterKeySet } from '@/lib/board-roster-name';
 import BoardWordCloud from './board/BoardWordCloud';
 import BoardReport from './board/BoardReport';
 import CollaborativeCanvas from './board/CollaborativeCanvas';
@@ -852,6 +854,9 @@ export default function BoardPanel() {
   const pendingCount = useMemo(() => cards.filter(c => !c.is_approved).length, [cards]);
   // Stable between unrelated re-renders so the card views are not re-laid out.
   const sortedCards = useMemo(() => sortCards(cards.filter(c => c.is_approved)), [cards]);
+  // 关联了名单的白板：给名单外同学的卡片加“名单外”标记，方便核对
+  const activeRoster = activeBoard?.student_names;
+  const rosterKeys = useMemo(() => rosterKeySet(Array.isArray(activeRoster) ? activeRoster : []), [activeRoster]);
   const currentViewMode = activeBoard?.view_mode === 'columns' || activeBoard?.view_mode === 'kanban' || activeBoard?.view_mode === 'map'
     ? 'wall'
     : activeBoard?.view_mode;
@@ -1224,6 +1229,7 @@ export default function BoardPanel() {
 
         {/* Board content */}
         <div className="flex-1 overflow-auto p-4">
+          <BoardRosterContext.Provider value={rosterKeys}>
           {currentViewMode === 'wall' && (
             <BoardWallView cards={sortedCards} onManage={manageCard} onLike={likeCard} isCreator={isCreator} isCloud={isCloud} />
           )}
@@ -1236,6 +1242,7 @@ export default function BoardPanel() {
           {currentViewMode === 'storyboard' && (
             <BoardStoryboardView cards={sortedCards} panels={activeBoard.columns} onManage={manageCard} onLike={likeCard} isCreator={isCreator} isCloud={isCloud} />
           )}
+          </BoardRosterContext.Provider>
         </div>
 
         <Dialog open={showSettings} onOpenChange={setShowSettings}>

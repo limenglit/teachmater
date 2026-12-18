@@ -1,3 +1,8 @@
+# Board: off-roster students join by name
+- [x] Student page: real-name prompt, direct join from an unmatched search, prominent manual-entry button, share notice after submit.
+- [x] Teacher board tags off-roster authors on roster-linked boards.
+- [x] 14 tests passed; 390px browser run (stubbed backend) verified join, submit and share notice with and without a roster. Teacher tag covered by a component test only.
+
 # Official user guide
 - [x] Add a semantic-token HTML promotional poster before the manual, with four feature cards, official-site QR and workspace/manual actions.
 - [x] Browser verified poster-first order, QR display, desktop/mobile layouts, workspace navigation and manual jump without runtime errors; build passed.

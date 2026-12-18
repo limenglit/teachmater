@@ -158,3 +158,23 @@ describe('BoardCardItem copy feedback', () => {
     vi.useRealTimers();
   });
 });
+
+describe('名单外标记', () => {
+  it('关联名单的白板只给名单外作者显示“名单外”', async () => {
+    const { BoardRosterContext } = await import('./BoardRosterContext');
+    const { rosterKeySet } = await import('@/lib/board-roster-name');
+    const show = (author: string, roster: string[]) => render(
+      <BoardRosterContext.Provider value={rosterKeySet(roster)}>
+        <BoardCardItem card={makeCard({ author_nickname: author, content: 'hi' })} onManage={() => {}} onLike={() => {}} isCreator />
+      </BoardRosterContext.Provider>,
+    );
+    const off = show('王五', ['张三']);
+    expect(off.queryByTestId('card-off-roster')).not.toBeNull();
+    off.unmount();
+    const on = show('张三', ['张三']);
+    expect(on.queryByTestId('card-off-roster')).toBeNull();
+    on.unmount();
+    const none = show('王五', []);
+    expect(none.queryByTestId('card-off-roster')).toBeNull();
+  });
+});

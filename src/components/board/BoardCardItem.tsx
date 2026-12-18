@@ -1,4 +1,4 @@
-import { useState, useEffect, Suspense, useRef, memo } from 'react';
+import { useState, useEffect, Suspense, useRef, memo, useContext } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
@@ -8,6 +8,8 @@ import type { BoardCard } from '@/components/BoardPanel';
 import { getFileCategoryFromUrl, getFileNameFromUrl, getFileExtFromUrl, getDocIcon, getCodeIcon, getCodeLanguage } from '@/lib/board-file-utils';
 import { fetchCodePreviewText } from '@/lib/code-preview';
 import { lazyRetry } from '@/lib/lazy-retry';
+import { BoardRosterContext } from '@/components/board/BoardRosterContext';
+import { isOffRosterAuthor } from '@/lib/board-roster-name';
 
 const CodeHighlight = lazyRetry(() => import('@/components/board/CodeHighlight'));
 
@@ -29,6 +31,7 @@ interface Props {
 
 function BoardCardItem({ card, onManage, onLike, isCreator, isCloud }: Props) {
   const { t } = useLanguage();
+  const offRoster = isOffRosterAuthor(useContext(BoardRosterContext), card.author_nickname);
   const [showComments, setShowComments] = useState(false);
   const [showImagePreview, setShowImagePreview] = useState(false);
   const [comments, setComments] = useState<Comment[]>([]);
@@ -498,6 +501,9 @@ function BoardCardItem({ card, onManage, onLike, isCreator, isCloud }: Props) {
       <div className="flex items-center justify-between mt-2">
         <div className="text-xs text-muted-foreground">
           <span className="font-medium">{card.author_nickname}</span>
+          {offRoster && (
+            <span data-testid="card-off-roster" title={t('board.offRosterTitle')} className="ml-1 px-1 py-0.5 rounded bg-muted text-[10px] text-muted-foreground whitespace-nowrap">{t('board.offRoster')}</span>
+          )}
           <span className="mx-1">·</span>
           <span>{new Date(card.created_at).toLocaleString()}</span>
         </div>

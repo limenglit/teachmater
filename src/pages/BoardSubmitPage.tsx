@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from '@/lib/router-compat';
-import { useLanguage } from '@/contexts/LanguageContext';
+import { useLanguage, tFormat } from '@/contexts/LanguageContext';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,6 +19,7 @@ import { boardThumbUrl } from '@/lib/board-thumb';
 import { getBoardAuthorTokenHash } from '@/lib/board-author-token';
 import { useUploadProgress, UploadProgressPanel } from '@/components/board/UploadProgressPanel';
 import { prefetchOr, retryRead } from '@/lib/student-route';
+import { BOARD_NAME_MAX, cleanBoardName, directJoinName, filterRosterNames, isOffRosterAuthor, rosterKeySet } from '@/lib/board-roster-name';
 
 const CARD_COLORS = ['#ffffff', '#fef3c7', '#dbeafe', '#dcfce7', '#fce7f3', '#f3e8ff', '#fed7aa'];
 const RECORDING_MAX_SECONDS = 60;
@@ -61,6 +62,8 @@ export default function BoardSubmitPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [hasSubmittedBefore, setHasSubmittedBefore] = useState(false);
+  // 提交后的分享提示：shared=全班可见，pending=等待老师审核
+  const [shareNotice, setShareNotice] = useState<'shared' | 'pending' | null>(null);
   const [myCards, setMyCards] = useState<any[]>([]);
   const [myOpen, setMyOpen] = useState(true);
   const [mediaUrl, setMediaUrl] = useState('');
@@ -209,11 +212,14 @@ export default function BoardSubmitPage() {
   }, [pullDistance, refreshing, loadMyCards]);
 
   /* ── Nickname helpers ── */
-  const confirmNickname = () => {
-    if (!nickname.trim()) return;
+  const joinAs = (raw: string) => {
+    const name = cleanBoardName(raw);
+    if (!name) return;
+    setNickname(name);
     setNicknameConfirmed(true);
-    localStorage.setItem(`board-nick-${boardId}`, nickname.trim());
+    localStorage.setItem(`board-nick-${boardId}`, name);
   };
+  const confirmNickname = () => joinAs(nickname);
   const selectName = (name: string) => {
     setNickname(name);
     setNicknameConfirmed(true);
@@ -640,6 +646,7 @@ export default function BoardSubmitPage() {
       toast({ title: error.message, variant: 'destructive' });
     } else {
       setSubmitted(true);
+      setShareNotice(isApproved ? 'shared' : 'pending');
       if (!allowMultiple) setHasSubmittedBefore(true);
       loadMyCards();
       setContent(''); setUrl(''); clearMedia(); setColor('#ffffff');
@@ -678,44 +685,72 @@ export default function BoardSubmitPage() {
   /* ── Name selection screen ── */
   const studentNames: string[] = Array.isArray(board.student_names) ? board.student_names : [];
   const hasRoster = studentNames.length > 0;
+  const offRoster = isOffRosterAuthor(rosterKeySet(studentNames), nickname);
 
   if (!nicknameConfirmed) {
+    const matchedNames = filterRosterNames(studentNames, nameSearch);
+    const directName = directJoinName(studentNames, nameSearch);
+    const directJoinButton = directName && (
+      <button
+        data-testid="board-direct-join"
+        onClick={() => joinAs(directName)}
+        className="w-full text-left px-3 py-3 rounded-lg border border-primary/40 bg-primary/10 text-primary text-sm font-medium flex items-center gap-2 min-w-0"
+      >
+        <Send className="w-4 h-4 shrink-0" />
+        <span className="min-w-0 break-words">{tFormat(t('board.joinWithName'), directName)}</span>
+      </button>
+    );
     return (
       <div className="min-h-[100dvh] bg-background overflow-y-auto px-4 py-[max(1rem,env(safe-area-inset-top))]">
         <div className="w-full max-w-sm space-y-6 text-center mx-auto min-h-[calc(100dvh-max(2rem,env(safe-area-inset-top))-env(safe-area-inset-bottom))] flex flex-col justify-center pb-[max(1rem,env(safe-area-inset-bottom))]">
           <div>
             <div className="text-4xl mb-3">🎨</div>
             <h1 className="text-xl font-bold text-foreground">{board.title}</h1>
-            <p className="text-sm text-muted-foreground mt-1">{t('board.joinBoard')}</p>
+            <p className="text-sm text-muted-foreground mt-1">{t('board.joinHintName')}</p>
           </div>
           {hasRoster && !showManualInput ? (
             <div className="space-y-3 text-left">
               <p className="text-sm font-medium text-foreground text-center">{t('board.selectYourName')}</p>
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input value={nameSearch} onChange={e => setNameSearch(e.target.value)} placeholder={t('board.searchName')} className="pl-9" autoFocus />
+                <Input
+                  data-testid="board-name-search"
+                  value={nameSearch}
+                  onChange={e => setNameSearch(e.target.value.slice(0, BOARD_NAME_MAX))}
+                  onKeyDown={e => { if (e.key === 'Enter' && directName && matchedNames.length === 0) joinAs(directName); }}
+                  placeholder={t('board.searchName')}
+                  className="pl-9"
+                  maxLength={BOARD_NAME_MAX}
+                  autoFocus
+                />
               </div>
               <div className="max-h-[40vh] overflow-y-auto space-y-1 border border-border rounded-lg p-2">
-                {studentNames.filter(n => !nameSearch || n.toLowerCase().includes(nameSearch.toLowerCase())).map(name => (
+                {matchedNames.length === 0 && directJoinButton}
+                {matchedNames.map(name => (
                   <button key={name} onClick={() => selectName(name)} className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-primary/10 hover:text-primary transition-colors text-sm flex items-center gap-2">
                     <User className="w-4 h-4 text-muted-foreground shrink-0" />{name}
                   </button>
                 ))}
-                {studentNames.filter(n => !nameSearch || n.toLowerCase().includes(nameSearch.toLowerCase())).length === 0 && (
-                  <p className="text-sm text-muted-foreground text-center py-4">{t('board.searchName')}</p>
-                )}
+                {matchedNames.length > 0 && directJoinButton}
               </div>
-              <button onClick={() => setShowManualInput(true)} className="w-full text-center text-xs text-primary hover:underline py-1">{t('board.nameNotFound')}</button>
+              <Button
+                data-testid="board-manual-entry"
+                variant="outline"
+                onClick={() => { setNickname(cleanBoardName(nameSearch)); setShowManualInput(true); }}
+                className="w-full h-auto min-h-10 whitespace-normal py-2"
+              >
+                {t('board.notOnRosterBtn')}
+              </Button>
             </div>
           ) : (
             <div className="space-y-3">
               <div className="relative">
                 <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input data-testid="board-submit-nickname" value={nickname} onChange={e => setNickname(e.target.value.slice(0, 12))} placeholder={t('board.nicknamePlaceholder')} className="pl-9" maxLength={12} onKeyDown={e => e.key === 'Enter' && confirmNickname()} autoFocus />
+                <Input data-testid="board-submit-nickname" value={nickname} onChange={e => setNickname(e.target.value.slice(0, BOARD_NAME_MAX))} placeholder={t('board.realNamePlaceholder')} className="pl-9" maxLength={BOARD_NAME_MAX} onKeyDown={e => e.key === 'Enter' && confirmNickname()} autoFocus />
               </div>
               <Button data-testid="board-submit-join" onClick={confirmNickname} disabled={!nickname.trim()} className="w-full gap-2">{t('board.joinBoard')} 🚀</Button>
               {hasRoster && showManualInput && (
-                <button onClick={() => setShowManualInput(false)} className="w-full text-center text-xs text-primary hover:underline py-1">{t('board.selectYourName')}</button>
+                <button onClick={() => setShowManualInput(false)} className="w-full text-center text-sm text-primary hover:underline py-2">{t('board.backToRoster')}</button>
               )}
             </div>
           )}
@@ -739,7 +774,10 @@ export default function BoardSubmitPage() {
               <span className="flex items-center gap-1">
                 <User className="w-3 h-3" />{nickname}
               </span>
-              <button onClick={() => { setNicknameConfirmed(false); setShowManualInput(false); }} className="text-primary hover:underline">{t('common.edit')}</button>
+              {offRoster && (
+                <span data-testid="board-off-roster-badge" className="shrink-0 px-1.5 py-0.5 rounded bg-muted text-[10px] text-muted-foreground">{t('board.offRoster')}</span>
+              )}
+              <button onClick={() => { setNicknameConfirmed(false); setShowManualInput(offRoster); setNameSearch(''); }} className="text-primary hover:underline">{t('common.edit')}</button>
             </div>
           </div>
         </div>
@@ -787,6 +825,27 @@ export default function BoardSubmitPage() {
             {refreshing ? t('common.loading') : pullDistance >= PULL_THRESHOLD ? (t('board.releaseToRefresh') || '松开刷新') : (t('board.pullToRefresh') || '下拉刷新')}
           </span>
         </div>
+        {/* ── 提交后的分享提示 ── */}
+        {shareNotice && (
+          <div data-testid="board-share-notice" className="rounded-xl border border-primary/30 bg-primary/5 p-3 space-y-2">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2 text-sm text-foreground">
+              <CheckCircle2 className="w-5 h-5 text-primary shrink-0" />
+              <p className="min-w-0 break-words">{shareNotice === 'shared' ? t('board.sharedToWall') : t('board.sharedPending')}</p>
+              <button onClick={() => setShareNotice(null)} aria-label={t('common.close')} className="shrink-0 text-muted-foreground p-0.5"><X className="w-4 h-4" /></button>
+            </div>
+            {shareNotice === 'shared' && !wallOpen && (
+              <Button
+                data-testid="board-share-view-wall"
+                size="sm"
+                className="w-full gap-2"
+                onClick={() => { setWallOpen(true); setWallNonce(n => n + 1); setShareNotice(null); }}
+              >
+                <Users className="w-4 h-4" />{t('board.viewClassWall')}
+              </Button>
+            )}
+          </div>
+        )}
+
         {/* ── My uploads ── */}
         <div className="rounded-xl border border-border bg-card overflow-hidden">
           <button
