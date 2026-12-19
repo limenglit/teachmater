@@ -164,7 +164,7 @@ describe('名单外标记', () => {
     const { BoardRosterContext } = await import('./BoardRosterContext');
     const { rosterKeySet } = await import('@/lib/board-roster-name');
     const show = (author: string, roster: string[]) => render(
-      <BoardRosterContext.Provider value={rosterKeySet(roster)}>
+      <BoardRosterContext.Provider value={{ rosterKeys: rosterKeySet(roster) }}>
         <BoardCardItem card={makeCard({ author_nickname: author, content: 'hi' })} onManage={() => {}} onLike={() => {}} isCreator />
       </BoardRosterContext.Provider>,
     );
@@ -176,5 +176,37 @@ describe('名单外标记', () => {
     on.unmount();
     const none = show('王五', []);
     expect(none.queryByTestId('card-off-roster')).toBeNull();
+  });
+
+  it('教师可将名单外作者一键补入当前白板，学生视图不显示该操作', async () => {
+    const { BoardRosterContext } = await import('./BoardRosterContext');
+    const { rosterKeySet } = await import('@/lib/board-roster-name');
+    const onAddToRoster = vi.fn().mockResolvedValue(undefined);
+    const view = render(
+      <BoardRosterContext.Provider value={{ rosterKeys: rosterKeySet(['张三']), onAddToRoster }}>
+        <BoardCardItem card={makeCard({ author_nickname: '王五', content: 'hi' })} onManage={() => {}} onLike={() => {}} isCreator />
+      </BoardRosterContext.Provider>,
+    );
+    fireEvent.click(view.getByTestId('card-add-to-roster'));
+    expect(onAddToRoster).toHaveBeenCalledWith('王五');
+    view.unmount();
+
+    const studentView = render(
+      <BoardRosterContext.Provider value={{ rosterKeys: rosterKeySet(['张三']), onAddToRoster }}>
+        <BoardCardItem card={makeCard({ author_nickname: '王五', content: 'hi' })} onManage={() => {}} onLike={() => {}} isCreator={false} />
+      </BoardRosterContext.Provider>,
+    );
+    expect(studentView.queryByTestId('card-add-to-roster')).toBeNull();
+  });
+
+  it('保存期间锁定补录按钮', async () => {
+    const { BoardRosterContext } = await import('./BoardRosterContext');
+    const { rosterKeySet } = await import('@/lib/board-roster-name');
+    const view = render(
+      <BoardRosterContext.Provider value={{ rosterKeys: rosterKeySet(['张三']), onAddToRoster: async () => {}, addingAuthor: '王五' }}>
+        <BoardCardItem card={makeCard({ author_nickname: '王五', content: 'hi' })} onManage={() => {}} onLike={() => {}} isCreator />
+      </BoardRosterContext.Provider>,
+    );
+    expect(view.getByTestId('card-add-to-roster')).toBeDisabled();
   });
 });

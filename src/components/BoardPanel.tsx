@@ -15,7 +15,8 @@ import BoardStoryboardView from './board/BoardStoryboardView';
 import BoardPPTMode from './board/BoardPPTMode';
 import BoardCardForm from './board/BoardCardForm';
 import { BoardRosterContext } from './board/BoardRosterContext';
-import { rosterKeySet } from '@/lib/board-roster-name';
+import BoardRosterStatus from './board/BoardRosterStatus';
+import { appendRosterName, rosterKeySet } from '@/lib/board-roster-name';
 import BoardWordCloud from './board/BoardWordCloud';
 import BoardReport from './board/BoardReport';
 import CollaborativeCanvas from './board/CollaborativeCanvas';
@@ -138,6 +139,8 @@ export default function BoardPanel() {
   const [showReport, setShowReport] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showRoster, setShowRoster] = useState(false);
+  const [addingRosterAuthor, setAddingRosterAuthor] = useState<string | null>(null);
+  const addingRosterAuthorRef = useRef<string | null>(null);
   const qrPreviewRef = useRef<HTMLDivElement>(null);
   const [newTitle, setNewTitle] = useState('');
   const [editingTitle, setEditingTitle] = useState(false);
@@ -368,8 +371,8 @@ export default function BoardPanel() {
     }
   };
 
-  const updateBoardSettings = async (patch: Partial<Board>) => {
-    if (!activeBoard) return;
+  const updateBoardSettings = useCallback(async (patch: Partial<Board>): Promise<boolean> => {
+    if (!activeBoard) return false;
 
     const previousBoard = activeBoard;
     const updated = { ...activeBoard, ...patch };
@@ -383,7 +386,7 @@ export default function BoardPanel() {
         setActiveBoard(previousBoard);
         setBoards(prev => prev.map(b => b.id === previousBoard.id ? previousBoard : b));
         toast({ title: t('board.settingsSaveFailed'), variant: 'destructive' });
-        return;
+        return false;
       }
 
       const { error } = await supabase.rpc('update_board', {
@@ -405,12 +408,14 @@ export default function BoardPanel() {
         setActiveBoard(previousBoard);
         setBoards(prev => prev.map(b => b.id === previousBoard.id ? previousBoard : b));
         toast({ title: error.message, variant: 'destructive' });
+        return false;
       }
-      return;
+      return true;
     }
 
     saveLocalBoards(boards.map(b => b.id === updated.id ? updated : b));
-  };
+    return true;
+  }, [activeBoard, boards, isCloud, t]);
 
   const switchViewMode = async (mode: string) => {
     if (!activeBoard) return;
@@ -851,12 +856,39 @@ export default function BoardPanel() {
     setShowRoster(false);
   };
 
+  const addCardAuthorToRoster = useCallback(async (author: string) => {
+    if (!activeBoard || addingRosterAuthorRef.current) return;
+    const currentNames = Array.isArray(activeBoard.student_names) ? activeBoard.student_names : [];
+    const nextNames = appendRosterName(currentNames, author);
+    if (nextNames === currentNames) return;
+
+    addingRosterAuthorRef.current = author;
+    setAddingRosterAuthor(author);
+    try {
+      const saved = await updateBoardSettings({ student_names: nextNames });
+      if (saved) {
+        toast({
+          title: t('board.rosterStudentAdded'),
+          description: tFormat(t('board.studentCount'), nextNames.length),
+        });
+      }
+    } finally {
+      addingRosterAuthorRef.current = null;
+      setAddingRosterAuthor(null);
+    }
+  }, [activeBoard, t, updateBoardSettings]);
+
   const pendingCount = useMemo(() => cards.filter(c => !c.is_approved).length, [cards]);
   // Stable between unrelated re-renders so the card views are not re-laid out.
   const sortedCards = useMemo(() => sortCards(cards.filter(c => c.is_approved)), [cards]);
   // 关联了名单的白板：给名单外同学的卡片加“名单外”标记，方便核对
   const activeRoster = activeBoard?.student_names;
   const rosterKeys = useMemo(() => rosterKeySet(Array.isArray(activeRoster) ? activeRoster : []), [activeRoster]);
+  const rosterContextValue = useMemo(() => ({
+    rosterKeys,
+    onAddToRoster: addCardAuthorToRoster,
+    addingAuthor: addingRosterAuthor,
+  }), [rosterKeys, addCardAuthorToRoster, addingRosterAuthor]);
   const currentViewMode = activeBoard?.view_mode === 'columns' || activeBoard?.view_mode === 'kanban' || activeBoard?.view_mode === 'map'
     ? 'wall'
     : activeBoard?.view_mode;
@@ -1073,6 +1105,7 @@ export default function BoardPanel() {
     const isCreator = isBoardCreator(activeBoard);
 
     return (
+      <BoardRosterContext.Provider value={rosterContextValue}>
       <div data-testid="board-panel-session" className="flex-1 flex flex-col overflow-hidden">
         {/* Board header */}
         <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-card flex-wrap">
@@ -1216,7 +1249,10 @@ export default function BoardPanel() {
               {cards.filter(c => !c.is_approved).map(card => (
                 <div key={card.id} className="bg-card border border-border rounded-lg p-2 text-xs max-w-[200px]">
                   <p className="text-foreground truncate">{card.content}</p>
-                  <p className="text-muted-foreground">{card.author_nickname}</p>
+                  <p className="text-muted-foreground">
+                    {card.author_nickname}
+                    <span className="ml-1"><BoardRosterStatus author={card.author_nickname} isCreator={isCreator} /></span>
+                  </p>
                   <div className="flex gap-1 mt-1">
                     <Button size="sm" className="h-5 text-[10px] px-1.5" onClick={() => manageCard(card.id, 'approve')}>{t('board.approve')}</Button>
                     <Button size="sm" variant="destructive" className="h-5 text-[10px] px-1.5" onClick={() => manageCard(card.id, 'reject')}>{t('board.reject')}</Button>
@@ -1229,7 +1265,6 @@ export default function BoardPanel() {
 
         {/* Board content */}
         <div className="flex-1 overflow-auto p-4">
-          <BoardRosterContext.Provider value={rosterKeys}>
           {currentViewMode === 'wall' && (
             <BoardWallView cards={sortedCards} onManage={manageCard} onLike={likeCard} isCreator={isCreator} isCloud={isCloud} />
           )}
@@ -1242,7 +1277,6 @@ export default function BoardPanel() {
           {currentViewMode === 'storyboard' && (
             <BoardStoryboardView cards={sortedCards} panels={activeBoard.columns} onManage={manageCard} onLike={likeCard} isCreator={isCreator} isCloud={isCloud} />
           )}
-          </BoardRosterContext.Provider>
         </div>
 
         <Dialog open={showSettings} onOpenChange={setShowSettings}>
@@ -1390,6 +1424,7 @@ export default function BoardPanel() {
           </DialogContent>
         </Dialog>
       </div>
+      </BoardRosterContext.Provider>
     );
   }
 

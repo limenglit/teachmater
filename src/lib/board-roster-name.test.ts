@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BOARD_NAME_MAX, cleanBoardName, directJoinName, filterRosterNames, isOffRosterAuthor, rosterKeySet } from './board-roster-name';
+import { appendRosterName, BOARD_NAME_MAX, cleanBoardName, directJoinName, filterRosterNames, isOffRosterAuthor, rosterKeySet } from './board-roster-name';
 
 const roster = ['张三', '李四', 'Alice Wang'];
 
@@ -36,5 +36,17 @@ describe('白板名单外学生输入姓名参与', () => {
     expect(isOffRosterAuthor(keys, ' 张三 ')).toBe(false);
     expect(isOffRosterAuthor(rosterKeySet([]), '王五')).toBe(false);
     expect(isOffRosterAuthor(null, '王五')).toBe(false);
+  });
+
+  it('补录时清理姓名空白并保留原有名单顺序', () => {
+    const original = [...roster];
+    expect(appendRosterName(original, '  王\u3000 五 ')).toEqual([...roster, '王 五']);
+    expect(original).toEqual(roster);
+  });
+
+  it('规范化后的同名作者和空姓名不会重复补录', () => {
+    expect(appendRosterName(roster, 'alice  wang')).toBe(roster);
+    expect(appendRosterName(roster, ' 张三 ')).toBe(roster);
+    expect(appendRosterName(roster, '   ')).toBe(roster);
   });
 });

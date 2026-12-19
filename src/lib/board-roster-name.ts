@@ -33,3 +33,10 @@ export function isOffRosterAuthor(rosterKeys: ReadonlySet<string> | null | undef
   const key = nameKey(author);
   return !!key && !rosterKeys.has(key);
 }
+
+/** 追加一个名单外作者；空姓名或规范化后的同名作者保持原名单不变。 */
+export function appendRosterName(roster: string[], author: string): string[] {
+  const name = normalizeStudentName(author);
+  if (!name || rosterKeySet(roster).has(nameKey(name))) return roster;
+  return [...roster, name];
+}
