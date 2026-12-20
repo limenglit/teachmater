@@ -40,3 +40,17 @@ export function appendRosterName(roster: string[], author: string): string[] {
   if (!name || rosterKeySet(roster).has(nameKey(name))) return roster;
   return [...roster, name];
 }
+
+/** 只更新已加载且本次云端确认同步的白板；未加载名单保留待读取状态。 */
+export function applyRosterAddition<T extends { id: string; student_names?: string[] | null }>(
+  boards: T[],
+  boardIds: readonly string[],
+  author: string,
+): T[] {
+  const syncedIds = new Set(boardIds);
+  return boards.map(board => {
+    if (!syncedIds.has(board.id) || !Array.isArray(board.student_names)) return board;
+    const nextNames = appendRosterName(board.student_names, author);
+    return nextNames === board.student_names ? board : { ...board, student_names: nextNames };
+  });
+}

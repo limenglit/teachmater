@@ -1,7 +1,8 @@
 # Board: off-roster students join by name
 - [x] Student page: real-name prompt, direct join from an unmatched search, prominent manual-entry button, share notice after submit.
-- [x] Teacher board tags off-roster authors on roster-linked boards; approved and pending cards offer one-click addition to the current board roster only, with normalized deduplication, save locking, success feedback and immediate tag removal.
-- [x] 18 focused tests passed; 1280px/390px browser run (stubbed backend, keyboard activation because the existing sidebar intercepted pointer clicks) verified both card paths, roster payloads/counts, tag clearing and no horizontal overflow. No real board or class roster changed.
+- [x] Teacher board tags off-roster authors on roster-linked boards; approved and pending cards offer one-click addition with normalized deduplication, save locking, success feedback and immediate tag removal.
+- [x] Adding an author now atomically writes the owned class library and existing roster-linked boards in that class; unlinked empty-roster boards stay unchanged, and guests cannot write the class library.
+- [x] 20 focused tests and build passed. Real temporary-data checks verified class/board synchronization, deduplication, permission boundaries and empty-roster preservation; all temporary rows were deleted. Signed-in browser with stubbed responses verified the current and other same-class board both clear the off-roster tag without runtime errors; keyboard activation was used because the existing sidebar intercepts pointer clicks.
 
 # Official user guide
 - [x] Add a semantic-token HTML promotional poster before the manual, with four feature cards, official-site QR and workspace/manual actions.

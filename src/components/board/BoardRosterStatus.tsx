@@ -10,7 +10,7 @@ interface Props {
   isCreator: boolean;
 }
 
-/** 名单外作者的轻量标记，以及教师补入当前白板名单的一键操作。 */
+/** 名单外作者标记；教师补录时同步当前白板及有权限的关联班级。 */
 export default function BoardRosterStatus({ author, isCreator }: Props) {
   const { t } = useLanguage();
   const roster = useContext(BoardRosterContext);

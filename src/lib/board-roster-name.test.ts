@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { appendRosterName, BOARD_NAME_MAX, cleanBoardName, directJoinName, filterRosterNames, isOffRosterAuthor, rosterKeySet } from './board-roster-name';
+import { appendRosterName, applyRosterAddition, BOARD_NAME_MAX, cleanBoardName, directJoinName, filterRosterNames, isOffRosterAuthor, rosterKeySet } from './board-roster-name';
 
 const roster = ['张三', '李四', 'Alice Wang'];
 
@@ -48,5 +48,29 @@ describe('白板名单外学生输入姓名参与', () => {
     expect(appendRosterName(roster, 'alice  wang')).toBe(roster);
     expect(appendRosterName(roster, ' 张三 ')).toBe(roster);
     expect(appendRosterName(roster, '   ')).toBe(roster);
+  });
+
+  it('只把云端确认的新姓名补入已加载的同班白板', () => {
+    const boards = [
+      { id: 'current', student_names: ['张三'] },
+      { id: 'same-class', student_names: ['李四'] },
+      { id: 'unloaded', student_names: undefined },
+      { id: 'other-class', student_names: ['王五'] },
+    ];
+    const next = applyRosterAddition(boards, ['current', 'same-class', 'unloaded'], ' 赵六 ');
+    expect(next.map(board => board.student_names)).toEqual([
+      ['张三', '赵六'],
+      ['李四', '赵六'],
+      undefined,
+      ['王五'],
+    ]);
+    expect(boards[0]?.student_names).toEqual(['张三']);
+  });
+
+  it('同步同班白板时，规范化同名不会重复出现', () => {
+    const boards = [{ id: 'board', student_names: ['Alice Wang'] }];
+    const next = applyRosterAddition(boards, ['board'], 'alice  wang');
+    expect(next[0]).toBe(boards[0]);
+    expect(next[0]?.student_names).toEqual(['Alice Wang']);
   });
 });

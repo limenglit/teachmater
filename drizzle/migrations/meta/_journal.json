@@ -92,6 +92,20 @@
       "when": 1797466780667,
       "tag": "0012_add_ai_usage_statistics",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797725343999,
+      "tag": "0013_sync_board_roster_to_class",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797725582352,
+      "tag": "0014_preserve_unlinked_board_roster_on_sync",
+      "breakpoints": true
     }
   ]
 }

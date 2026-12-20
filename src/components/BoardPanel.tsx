@@ -16,7 +16,9 @@ import BoardPPTMode from './board/BoardPPTMode';
 import BoardCardForm from './board/BoardCardForm';
 import { BoardRosterContext } from './board/BoardRosterContext';
 import BoardRosterStatus from './board/BoardRosterStatus';
-import { appendRosterName, rosterKeySet } from '@/lib/board-roster-name';
+import { appendRosterName, applyRosterAddition, rosterKeySet } from '@/lib/board-roster-name';
+import { invalidateClassLibraryCounts, invalidateClassLibraryRoster } from '@/lib/class-library-cache';
+import { notifyClassLibraryChanged } from '@/lib/class-library-events';
 import BoardWordCloud from './board/BoardWordCloud';
 import BoardReport from './board/BoardReport';
 import CollaborativeCanvas from './board/CollaborativeCanvas';
@@ -54,6 +56,8 @@ export interface Board {
   created_at: string;
   student_names: string[];
   is_collaborative?: boolean;
+  class_id?: string | null;
+  user_id?: string | null;
 }
 
 export interface BoardCard {
@@ -858,6 +862,8 @@ export default function BoardPanel() {
 
   const addCardAuthorToRoster = useCallback(async (author: string) => {
     if (!activeBoard || addingRosterAuthorRef.current) return;
+    const boardId = activeBoard.id;
+    const classId = activeBoard.class_id ?? null;
     const currentNames = Array.isArray(activeBoard.student_names) ? activeBoard.student_names : [];
     const nextNames = appendRosterName(currentNames, author);
     if (nextNames === currentNames) return;
@@ -865,18 +871,59 @@ export default function BoardPanel() {
     addingRosterAuthorRef.current = author;
     setAddingRosterAuthor(author);
     try {
-      const saved = await updateBoardSettings({ student_names: nextNames });
-      if (saved) {
-        toast({
-          title: t('board.rosterStudentAdded'),
-          description: tFormat(t('board.studentCount'), nextNames.length),
-        });
+      const token = getCreatorToken(boardId);
+      if (!token) {
+        toast({ title: t('board.settingsSaveFailed'), variant: 'destructive' });
+        return;
       }
+
+      const { data, error } = await (supabase as any).rpc('add_board_roster_student', {
+        p_board_id: boardId,
+        p_token: token,
+        p_student_name: author,
+      });
+      if (error) {
+        toast({ title: error.message, variant: 'destructive' });
+        return;
+      }
+
+      const result = (data || {}) as { name?: unknown; class_synced?: unknown; board_ids?: unknown };
+      const savedName = typeof result.name === 'string' ? result.name : author;
+      const syncedBoardIds = Array.isArray(result.board_ids)
+        ? result.board_ids.filter((id): id is string => typeof id === 'string')
+        : [];
+      if (!syncedBoardIds.includes(boardId)) syncedBoardIds.push(boardId);
+      const classSynced = result.class_synced === true;
+
+      setActiveBoard(prev => prev?.id === boardId
+        ? { ...prev, student_names: appendRosterName(Array.isArray(prev.student_names) ? prev.student_names : [], savedName) }
+        : prev);
+      setBoards(prev => applyRosterAddition(prev, syncedBoardIds, savedName));
+
+      if (classSynced && classId) {
+        // Other class pickers and the library must not keep serving the old roster.
+        if (user?.id) {
+          invalidateClassLibraryRoster(user.id, classId);
+          invalidateClassLibraryCounts(user.id);
+        }
+        setClassesForSelect(prev => prev.map(cls => cls.id === classId
+          ? { ...cls, students: appendRosterName(cls.students, savedName) }
+          : cls));
+        setFilterClasses(prev => prev.map(cls => cls.id === classId
+          ? { ...cls, students: appendRosterName(cls.students, savedName) }
+          : cls));
+        notifyClassLibraryChanged();
+      }
+
+      toast({
+        title: t(classSynced ? 'board.rosterStudentAddedToClass' : 'board.rosterStudentAdded'),
+        description: tFormat(t('board.studentCount'), nextNames.length),
+      });
     } finally {
       addingRosterAuthorRef.current = null;
       setAddingRosterAuthor(null);
     }
-  }, [activeBoard, t, updateBoardSettings]);
+  }, [activeBoard, t, user?.id]);
 
   const pendingCount = useMemo(() => cards.filter(c => !c.is_approved).length, [cards]);
   // Stable between unrelated re-renders so the card views are not re-laid out.

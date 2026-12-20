@@ -1947,6 +1947,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      add_board_roster_student: {
+        Args: { p_board_id: string; p_student_name: string; p_token: string }
+        Returns: Json
+      }
       admin_approve_ai_credit_order: {
         Args: { p_order_id: string }
         Returns: undefined

@@ -178,7 +178,7 @@ describe('名单外标记', () => {
     expect(none.queryByTestId('card-off-roster')).toBeNull();
   });
 
-  it('教师可将名单外作者一键补入当前白板，学生视图不显示该操作', async () => {
+  it('教师可一键补录名单外作者，学生视图不显示该操作', async () => {
     const { BoardRosterContext } = await import('./BoardRosterContext');
     const { rosterKeySet } = await import('@/lib/board-roster-name');
     const onAddToRoster = vi.fn().mockResolvedValue(undefined);
