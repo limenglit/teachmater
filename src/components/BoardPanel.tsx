@@ -847,9 +847,39 @@ export default function BoardPanel() {
     setClassesForSelect(result);
   };
 
-  const handleSelectClass = async (studentNames: string[]) => {
+  // Saves the roster together with the class it came from, so later
+  // "add to roster" actions can reach that class in the class library.
+  const handleSelectClass = async (studentNames: string[], classId: string | null = null) => {
     if (!activeBoard) return;
-    await updateBoardSetting('student_names', studentNames);
+    if (!isCloud) {
+      await updateBoardSetting('student_names', studentNames);
+    } else {
+      const boardId = activeBoard.id;
+      const token = getCreatorToken(boardId);
+      if (!token) {
+        toast({ title: t('board.settingsSaveFailed'), variant: 'destructive' });
+        return;
+      }
+      const { data, error } = await (supabase as any).rpc('set_board_roster', {
+        p_board_id: boardId,
+        p_token: token,
+        p_student_names: studentNames,
+        p_class_id: classId,
+      });
+      if (error) {
+        toast({ title: error.message, variant: 'destructive' });
+        return;
+      }
+      // The server decides the link: only the board owner's own class is kept.
+      const saved = (data || {}) as { class_id?: unknown };
+      const boundClassId = typeof saved.class_id === 'string' ? saved.class_id : null;
+      setActiveBoard(prev => (prev?.id === boardId
+        ? { ...prev, student_names: studentNames, class_id: boundClassId }
+        : prev));
+      setBoards(prev => prev.map(b => (b.id === boardId
+        ? { ...b, student_names: studentNames, class_id: boundClassId }
+        : b)));
+    }
     setShowRoster(false);
     toast({ title: t('board.classLinked'), description: tFormat(t('board.studentCount'), studentNames.length) });
   };
@@ -863,7 +893,7 @@ export default function BoardPanel() {
   const addCardAuthorToRoster = useCallback(async (author: string) => {
     if (!activeBoard || addingRosterAuthorRef.current) return;
     const boardId = activeBoard.id;
-    const classId = activeBoard.class_id ?? null;
+    const knownClassId = activeBoard.class_id ?? null;
     const currentNames = Array.isArray(activeBoard.student_names) ? activeBoard.student_names : [];
     const nextNames = appendRosterName(currentNames, author);
     if (nextNames === currentNames) return;
@@ -887,18 +917,25 @@ export default function BoardPanel() {
         return;
       }
 
-      const result = (data || {}) as { name?: unknown; class_synced?: unknown; board_ids?: unknown };
+      const result = (data || {}) as { name?: unknown; class_synced?: unknown; class_id?: unknown; board_ids?: unknown };
       const savedName = typeof result.name === 'string' ? result.name : author;
       const syncedBoardIds = Array.isArray(result.board_ids)
         ? result.board_ids.filter((id): id is string => typeof id === 'string')
         : [];
       if (!syncedBoardIds.includes(boardId)) syncedBoardIds.push(boardId);
       const classSynced = result.class_synced === true;
+      // Older boards get their class recognised on the server; trust its answer.
+      const classId = typeof result.class_id === 'string' ? result.class_id : knownClassId;
 
       setActiveBoard(prev => prev?.id === boardId
-        ? { ...prev, student_names: appendRosterName(Array.isArray(prev.student_names) ? prev.student_names : [], savedName) }
+        ? {
+            ...prev,
+            student_names: appendRosterName(Array.isArray(prev.student_names) ? prev.student_names : [], savedName),
+            ...(classSynced && classId ? { class_id: classId } : {}),
+          }
         : prev);
-      setBoards(prev => applyRosterAddition(prev, syncedBoardIds, savedName));
+      setBoards(prev => applyRosterAddition(prev, syncedBoardIds, savedName)
+        .map(b => (classSynced && classId && b.id === boardId && b.class_id !== classId ? { ...b, class_id: classId } : b)));
 
       if (classSynced && classId) {
         // Other class pickers and the library must not keep serving the old roster.
@@ -1129,7 +1166,7 @@ export default function BoardPanel() {
                 </button>
               )}
               {classesForSelect.map(cls => (
-                <button key={cls.id} onClick={() => handleSelectClass(cls.students)} className="w-full text-left p-3 rounded-lg border border-border hover:bg-muted transition-colors" disabled={cls.students.length === 0}>
+                <button key={cls.id} onClick={() => handleSelectClass(cls.students, cls.id)} className="w-full text-left p-3 rounded-lg border border-border hover:bg-muted transition-colors" disabled={cls.students.length === 0}>
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="text-sm font-medium text-foreground">{cls.name}</span>
@@ -1440,7 +1477,7 @@ export default function BoardPanel() {
               {classesForSelect.map(cls => (
                 <button
                   key={cls.id}
-                  onClick={() => handleSelectClass(cls.students)}
+                  onClick={() => handleSelectClass(cls.students, cls.id)}
                   className="w-full text-left p-3 rounded-lg border border-border hover:bg-muted transition-colors"
                   disabled={cls.students.length === 0}
                 >

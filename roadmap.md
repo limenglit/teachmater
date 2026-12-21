@@ -1,3 +1,8 @@
+# Board ↔ class binding
+- [x] Picking a class in the board roster dialog saves the roster and the class id together (set_board_roster); sidebar lists are matched to a class on the server or left unbound.
+- [x] Older roster-linked boards without a class id are recognised when the owner adds an off-roster student (≥80% of board names in the class, ≥half of the class covered, single best match), then synced to the class library.
+- [x] Real temporary-data checks covered legacy recognition, no-match, foreign class and guest calls; temporary rows deleted. Signed-in browser with stubbed responses verified link → add → class count 2→3. 20 focused tests and build passed.
+
 # Board: off-roster students join by name
 - [x] Student page: real-name prompt, direct join from an unmatched search, prominent manual-entry button, share notice after submit.
 - [x] Teacher board tags off-roster authors on roster-linked boards; approved and pending cards offer one-click addition with normalized deduplication, save locking, success feedback and immediate tag removal.

@@ -2588,6 +2588,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      match_owned_class_by_roster: {
+        Args: { p_names: Json; p_owner: string }
+        Returns: string
+      }
       merge_seat_checkin_guests: {
         Args: {
           p_seat_data: Json
@@ -2616,6 +2620,15 @@ export type Database = {
       seat_checkin_otp_code: {
         Args: { p_counter: number; p_secret: string }
         Returns: string
+      }
+      set_board_roster: {
+        Args: {
+          p_board_id: string
+          p_class_id?: string
+          p_student_names: Json
+          p_token: string
+        }
+        Returns: Json
       }
       set_content_class: {
         Args: { p_class_id: string; p_id: string; p_kind: string }
