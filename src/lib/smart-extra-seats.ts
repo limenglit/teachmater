@@ -23,7 +23,7 @@ export function normalizeSmartExtraSeats(value: unknown): SmartExtraSeatAssignme
 
 export const smartExtraSeatKey = (side: SmartExtraSeatSide, index: number) => `extra-${side}-${index}`;
 export const smartExtraSeatLabel = (side: SmartExtraSeatSide, index: number) =>
-  `${side === 'left' ? '左侧' : side === 'right' ? '右侧' : '后方'}加座${index + 1}号`;
+  `独立椅${side === 'left' ? '左' : side === 'right' ? '右' : '后'}${index + 1}号`;
 
 export function resizeSmartExtraSeats(
   current: SmartExtraSeatAssignment,
@@ -114,6 +114,29 @@ export function buildSmartExtraSeatIndex(
 }
 
 export interface SmartExtraSeatPoint { x: number; y: number }
+
+/** Fractional room coordinates, keyed by stable chair identity, not occupant. */
+export type SmartExtraSeatPositions = Record<string, SmartExtraSeatPoint>;
+
+export function normalizeSmartExtraSeatPositions(value: unknown): SmartExtraSeatPositions {
+  if (!value || typeof value !== 'object') return {};
+  const out: SmartExtraSeatPositions = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!/^extra-(left|right|rear)-\d+$/.test(key) || !raw || typeof raw !== 'object') continue;
+    const point = raw as SmartExtraSeatPoint;
+    if (Number.isFinite(point.x) && Number.isFinite(point.y)) {
+      out[key] = { x: Math.max(0, Math.min(1, point.x)), y: Math.max(0, Math.min(1, point.y)) };
+    }
+  }
+  return out;
+}
+
+export function moveSmartExtraSeat(point: SmartExtraSeatPoint, width: number, height: number): SmartExtraSeatPoint {
+  return {
+    x: Math.max(28, Math.min(width - 28, point.x)) / width,
+    y: Math.max(38, Math.min(height - 28, point.y)) / height,
+  };
+}
 
 /** Editor coordinates. Door/window badges keep a 70px clear radius around their centres. */
 export function layoutSmartExtraSeats(

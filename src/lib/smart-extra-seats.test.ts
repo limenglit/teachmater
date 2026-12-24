@@ -6,6 +6,8 @@ import {
   findSmartExtraSeat,
   layoutSmartExtraSeats,
   normalizeSmartExtraSeats,
+  normalizeSmartExtraSeatPositions,
+  moveSmartExtraSeat,
   remainingNamesAfterTables,
   resizeSmartExtraSeats,
   smartExtraSeatCapacity,
@@ -51,8 +53,8 @@ describe('smart classroom extra seats', () => {
     const extra = normalizeSmartExtraSeats({ left: ['张伟'], right: [], rear: ['', '李娜'] });
     const numbers = new Map([['张伟', '001'], ['李娜', '002']]);
     expect(buildSmartExtraSeatIndex(extra, [], numbers)).toEqual([
-      { name: '张伟', studentNumber: '001', row: 1, col: 1, label: '左侧加座1号' },
-      { name: '李娜', studentNumber: '002', row: 3, col: 2, label: '后方加座2号' },
+      { name: '张伟', studentNumber: '001', row: 1, col: 1, label: '独立椅左1号' },
+      { name: '李娜', studentNumber: '002', row: 3, col: 2, label: '独立椅后2号' },
     ]);
     expect(findSmartExtraSeat(extra, '李娜')).toEqual({ side: 'rear', index: 1 });
   });
@@ -78,5 +80,19 @@ describe('smart classroom extra seats', () => {
     for (let index = 1; index < points.length; index++) {
       expect(points[index]!.x - points[index - 1]!.x).toBeGreaterThanOrEqual(54);
     }
+  });
+});
+
+
+describe('independent chair positioning', () => {
+  it('persists fractional coordinates by chair identity and rejects invalid history', () => {
+    expect(normalizeSmartExtraSeatPositions({ 'extra-left-0': { x: 0.6, y: 0.4 }, 'extra-right-0': { x: NaN, y: 0.3 }, bad: { x: 0.5, y: 0.5 } })).toEqual({ 'extra-left-0': { x: 0.6, y: 0.4 } });
+    expect(normalizeSmartExtraSeatPositions(undefined)).toEqual({});
+  });
+  it('allows moving a left chair to the right without changing its identity', () => {
+    expect(moveSmartExtraSeat({ x: 800, y: 400 }, 1000, 800)).toEqual({ x: 0.8, y: 0.5 });
+  });
+  it('keeps dragged chairs inside room bounds', () => {
+    expect(moveSmartExtraSeat({ x: -200, y: 2000 }, 1000, 800)).toEqual({ x: 0.028, y: 0.965 });
   });
 });

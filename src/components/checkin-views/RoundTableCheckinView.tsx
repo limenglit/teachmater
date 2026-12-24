@@ -6,7 +6,7 @@ import { usePinchZoom } from './usePinchZoom';
 import ZoomIndicator from './ZoomIndicator';
 import { useLanguage, tFormat } from '@/contexts/language-core';
 import { getTableGeometry, readTableShapeConfig, REFERENCE_ROUND_ORBIT } from '@/lib/table-shape';
-import { findSmartExtraSeat, normalizeSmartExtraSeats, type SmartExtraSeatSide } from '@/lib/smart-extra-seats';
+import { findSmartExtraSeat, normalizeSmartExtraSeats, normalizeSmartExtraSeatPositions, smartExtraSeatKey, type SmartExtraSeatSide } from '@/lib/smart-extra-seats';
 import { speak, unlockSpeech } from '@/lib/speech';
 
 interface Props {
@@ -44,6 +44,8 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
   const { t, lang } = useLanguage();
   const tables = seatData as string[][];
   const extraSeats = useMemo(() => normalizeSmartExtraSeats(sceneConfig.extraSeats), [sceneConfig.extraSeats]);
+  const savedChairPositions = useMemo(() => normalizeSmartExtraSeatPositions(sceneConfig.extraSeatPositions), [sceneConfig.extraSeatPositions]);
+  const exactRoom = sceneType === 'smartClassroom' && Number(sceneConfig.roomWidth) > 0 && Number(sceneConfig.roomHeight) > 0 && Array.isArray(sceneConfig.tableCenters);
   const seatsPerTable = (sceneConfig.seatsPerTable as number) || tables[0]?.length || 6;
   const tableCols = (sceneConfig.tableCols as number) || Math.ceil(Math.sqrt(tables.length));
   const tableRows = Math.ceil(tables.length / tableCols);
@@ -97,7 +99,7 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
     () => readTableShapeConfig(sceneConfig, seatsPerTable),
     [sceneConfig, seatsPerTable],
   );
-  const geometryScale = (isMobile ? 36 : 48) / REFERENCE_ROUND_ORBIT;
+  const geometryScale = exactRoom ? (isMobile ? 0.3 : 0.45) : (isMobile ? 36 : 48) / REFERENCE_ROUND_ORBIT;
   const geometry = useMemo(() => {
     const geo = getTableGeometry(shape, 0, 0, options);
     return {
@@ -146,10 +148,12 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
   const innerBottom = Math.max(tableGridBottom, innerTop + Math.max(extraSeats.left.length, extraSeats.right.length) * 34);
 
   const outsideMargin = 40;
-  const svgW = innerRight + aisleGap + rightWing + outsideMargin * 2;
-  const svgH = innerBottom + aisleGap + rearWing + outsideMargin * 2;
+  const svgW = exactRoom ? Number(roomW) * geometryScale + outsideMargin * 2 : innerRight + aisleGap + rightWing + outsideMargin * 2;
+  const svgH = exactRoom ? Number(roomH) * geometryScale + outsideMargin * 2 : innerBottom + aisleGap + rearWing + outsideMargin * 2;
 
   const tableCenter = (tIdx: number) => {
+    const saved = (sceneConfig.tableCenters as { x: number; y: number }[] | undefined)?.[tIdx];
+    if (exactRoom && saved) return { x: outsideMargin + saved.x * Number(roomW) * geometryScale, y: outsideMargin + saved.y * Number(roomH) * geometryScale };
     const r = Math.floor(tIdx / tableCols);
     const c = tIdx % tableCols;
     return {
@@ -158,6 +162,11 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
     };
   };
   const extraCenter = (side: SmartExtraSeatSide, index: number) => {
+    const saved = savedChairPositions[smartExtraSeatKey(side, index)];
+    if (saved) return {
+      x: outsideMargin + saved.x * (svgW - outsideMargin * 2),
+      y: outsideMargin + saved.y * (svgH - outsideMargin * 2),
+    };
     if (side === 'rear') {
       const gap = 32;
       return {
@@ -184,9 +193,9 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
   const doorAnchor = (side: DoorSide) => {
     switch (side) {
       case 'top':    return { x: myCenter.x, y: outsideMargin - 4 };
-      case 'bottom': return { x: myCenter.x, y: outsideMargin + innerBottom + aisleGap + 4 };
+      case 'bottom': return { x: myCenter.x, y: svgH - outsideMargin + 4 };
       case 'left':   return { x: outsideMargin - 4, y: myCenter.y };
-      case 'right':  return { x: outsideMargin + innerRight + aisleGap + 4, y: myCenter.y };
+      case 'right':  return { x: svgW - outsideMargin + 4, y: myCenter.y };
     }
   };
 
@@ -252,7 +261,7 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
     ? t('seat.nav.extraLeft')
     : side === 'right' ? t('seat.nav.extraRight') : t('seat.nav.extraRear');
   const positionText = myExtraPos
-    ? tFormat(t('seat.nav.extraPosition'), extraSideText(myExtraPos.side), myExtraPos.index + 1)
+    ? t('seat.nav.mySeat')
     : tFormat(t('seat.nav.posTableSeat'), myPos!.table + 1, myPos!.seat + 1);
   const dirHint = activeDoor
     ? myExtraPos
@@ -415,7 +424,7 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
               const units = Array.from(seatName).reduce((w, ch) => w + (/[\u4e00-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
               const fontSize = Math.max(5.5, Math.min(isMobile ? 8 : 9.5, (width - 4) / Math.max(1, units)));
               return (
-                <g key={`extra-${side}-${index}`} data-my-seat={isMine ? 'true' : undefined}>
+                <g key={`extra-${side}-${index}`} data-my-seat={isMine ? 'true' : undefined} data-testid={`student-extra-${side}-${index}`}>
                   <path d={`M ${center.x - width / 2 + 4} ${center.y - height / 2 - 4} L ${center.x + width / 2 - 4} ${center.y - height / 2 - 4}`}
                     className="stroke-muted-foreground/60" strokeWidth={1.5} strokeLinecap="round" />
                   <rect x={center.x - width / 2} y={center.y - height / 2} width={width} height={height} rx={5}
@@ -439,7 +448,7 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
 
       <div className="text-center text-xs text-muted-foreground space-y-1">
         {myExtraPos ? (
-          <p>{tFormat(t('seat.nav.extraHint'), extraSideText(myExtraPos.side), myExtraPos.index + 1)}</p>
+          <p>{t('seat.nav.extraHint')}</p>
         ) : (
           <>
             <p>{tFormat(t('seat.nav.roundTableHint1'), myPos!.table + 1, myRow + 1, myCol + 1)}</p>

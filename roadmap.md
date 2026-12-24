@@ -1,3 +1,7 @@
+# Smart classroom chair positioning
+- [x] Drag independent chairs by their backrest (or keyboard arrows), preserve positions in snapshots/history and navigate students to saved coordinates without “加座” labels; occupant swapping remains separate.
+- [x] 29 focused tests and build passed; real browser pointer drag, reload and local history restore passed; 390px student check-in with simulated responses verified saved-position highlighting and navigation endpoint without runtime errors. Real phone hardware and new live Cloud sessions were not exercised.
+
 # Board ↔ class binding
 - [x] Picking a class in the board roster dialog saves the roster and the class id together (set_board_roster); sidebar lists are matched to a class on the server or left unbound.
 - [x] Older roster-linked boards without a class id are recognised when the owner adds an off-roster student (≥80% of board names in the class, ≥half of the class covered, single best match), then synced to the class library.

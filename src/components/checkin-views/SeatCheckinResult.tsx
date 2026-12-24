@@ -1,3 +1,4 @@
+import { findSmartExtraSeat } from '@/lib/smart-extra-seats';
 import '@/student-seat-result.css';
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { useLanguage, LanguageCoreContext } from '@/contexts/language-core';
@@ -98,7 +99,8 @@ function SeatCheckinResultView({ sessionId, session, name, displaySeatData, assi
   const studentName = name.trim();
   const effectiveSeatData = displaySeatData ?? session.seat_data;
   // Resolve a clean seat-position label even if the assignedSeatHint is missing
-  const seatLabel = assignedSeatHint
+  const isIndependentChair = sceneType === 'smartClassroom' && !!findSmartExtraSeat(session.scene_config.extraSeats, studentName);
+  const seatLabel = isIndependentChair ? t('seat.nav.mySeat') : assignedSeatHint
     || buildSeatHint(sceneType, effectiveSeatData, studentName, session.scene_config)
     || t('seatCheckin.viewOnMap');
 

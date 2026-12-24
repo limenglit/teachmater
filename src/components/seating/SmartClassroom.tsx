@@ -20,6 +20,9 @@ import {
   fillSmartExtraSeats,
   layoutSmartExtraSeats,
   normalizeSmartExtraSeats,
+  normalizeSmartExtraSeatPositions,
+  moveSmartExtraSeat,
+  type SmartExtraSeatPositions,
   remainingNamesAfterTables,
   resizeSmartExtraSeats,
   smartExtraSeatCapacity,
@@ -187,6 +190,8 @@ export default function SmartClassroom({
   const [mode, setMode] = useState<SmartSeatMode>('orgTablePodium');
   const [assignment, setAssignment] = useState<string[][]>([]);
   const [extraSeats, setExtraSeats] = useState<SmartExtraSeatAssignment>(EMPTY_SMART_EXTRA_SEATS);
+  const [extraSeatPositions, setExtraSeatPositions] = useState<SmartExtraSeatPositions>({});
+  const chairDragRef = useRef<{ key: string; x: number; y: number; startX: number; startY: number } | null>(null);
   const [closedSeats, setClosedSeats] = useState<Set<string>>(new Set());
   const [reservedTables, setReservedTables] = useState<Set<number>>(new Set());
   const [tableGap, setTableGap] = useState(20);
@@ -643,6 +648,7 @@ export default function SmartClassroom({
     customLongPeople,
     customShortPeople,
     extraSeats,
+    extraSeatPositions,
     updatedAt: new Date().toISOString(),
   });
 
@@ -698,6 +704,7 @@ export default function SmartClassroom({
     setTableGapRow(Math.max(0, snapshot.tableGapRow ?? snapshot.tableGap));
     setAssignment(sanitizedAssignment);
     setExtraSeats(sanitizedExtraSeats);
+    setExtraSeatPositions(normalizeSmartExtraSeatPositions(snapshot.extraSeatPositions));
     setClosedSeats(new Set(snapshot.closedSeats || []));
     setReservedTables(new Set(snapshot.reservedTables || []));
     if (snapshot.tableShape) setTableShape(snapshot.tableShape);
@@ -750,6 +757,18 @@ export default function SmartClassroom({
     right: layoutSmartExtraSeats('right', extraSeats.right.length, roomWidth, roomHeight, { frontDoor, backDoor, windowPos }, { left: tableGridLeft, right: tableGridLeft + tableGridWidth }),
     rear: layoutSmartExtraSeats('rear', extraSeats.rear.length, roomWidth, roomHeight, { frontDoor, backDoor, windowPos }, { left: tableGridLeft, right: tableGridLeft + tableGridWidth }),
   };
+  for (const side of SMART_EXTRA_SEAT_SIDES) {
+    extraSeatPoints[side] = extraSeatPoints[side].map((point, index) => {
+      const saved = extraSeatPositions[smartExtraSeatKey(side, index)];
+      return saved ? { x: saved.x * roomWidth, y: saved.y * roomHeight } : point;
+    });
+  }
+  const resolvedExtraSeatPositions: SmartExtraSeatPositions = {};
+  for (const side of SMART_EXTRA_SEAT_SIDES) {
+    extraSeatPoints[side].forEach((point, index) => {
+      resolvedExtraSeatPositions[smartExtraSeatKey(side, index)] = { x: point.x / roomWidth, y: point.y / roomHeight };
+    });
+  }
   const zoom = useSceneZoom({ contentWidth: roomWidth, contentHeight: roomHeight });
   useZoomGestures({ setScale: zoom.setScale, targetRef: zoom.containerRef });
   const exportSceneConfig = {
@@ -768,6 +787,11 @@ export default function SmartClassroom({
     closedSeats: Array.from(closedSeats),
     reservedTables: Array.from(reservedTables),
     extraSeats,
+    extraSeatPositions: resolvedExtraSeatPositions,
+    tableCenters: assignment.map((_, index) => ({
+      x: (tableGridLeft + (index % tableCols) * (160 + tableGap) + 80 + (tablePositions[index]?.x ?? 0)) / roomWidth,
+      y: (tableGridTop + Math.floor(index / tableCols) * (160 + tableGapRow) + 80 + (tablePositions[index]?.y ?? 0)) / roomHeight,
+    })),
     roomWidth,
     roomHeight,
   };
@@ -861,6 +885,7 @@ export default function SmartClassroom({
       setTableGapRow(Math.max(0, snapshot.tableGapRow ?? snapshot.tableGap));
       setAssignment(sanitizedAssignment);
       setExtraSeats(sanitizedExtraSeats);
+      setExtraSeatPositions(normalizeSmartExtraSeatPositions(snapshot.extraSeatPositions));
       setClosedSeats(new Set(snapshot.closedSeats || []));
       setReservedTables(new Set(snapshot.reservedTables || []));
       if (snapshot.tableShape) setTableShape(snapshot.tableShape);
@@ -879,6 +904,7 @@ export default function SmartClassroom({
       // 快照损坏或无效，自动清空并恢复初始状态
       setAssignment([]);
       setExtraSeats(EMPTY_SMART_EXTRA_SEATS);
+      setExtraSeatPositions({});
       setClosedSeats(new Set());
       setReservedTables(new Set());
       localStorage.removeItem('smartClassroomSnapshot');
@@ -915,9 +941,10 @@ export default function SmartClassroom({
       customLongPeople,
       customShortPeople,
       extraSeats,
+      extraSeatPositions,
       updatedAt: new Date().toISOString(),
     });
-  }, [assignment, extraSeats, seatsPerTable, tableCount, tableCols, tableRows, groupCount, mode, tableGap, tableGapRow, closedSeats, reservedTables, linkedGroupNames, tableShape, squareSidePeople, customLongPeople, customShortPeople]);
+  }, [assignment, extraSeats, extraSeatPositions, seatsPerTable, tableCount, tableCols, tableRows, groupCount, mode, tableGap, tableGapRow, closedSeats, reservedTables, linkedGroupNames, tableShape, squareSidePeople, customLongPeople, customShortPeople]);
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
@@ -1222,7 +1249,38 @@ export default function SmartClassroom({
         }}
       >
         <title>{smartExtraSeatLabel(side, index)}</title>
-        <path d="M -17 -14 L -17 -9 M 17 -14 L 17 -9 M -17 -14 L 17 -14" className="stroke-muted-foreground/60" strokeWidth={2} strokeLinecap="round" />
+        <rect x={-26} y={-38} width={52} height={26} rx={6}
+          fill="transparent" style={{ cursor: 'move', touchAction: 'none' }}
+          role="button" tabIndex={0} aria-label={`移动${smartExtraSeatLabel(side, index)}`}
+          data-testid={`move-${key}`}
+          onPointerDown={event => {
+            event.preventDefault(); event.stopPropagation();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            chairDragRef.current = { key, x: point.x, y: point.y, startX: event.clientX, startY: event.clientY };
+          }}
+          onPointerMove={event => {
+            const drag = chairDragRef.current;
+            if (!drag || drag.key !== key) return;
+            event.stopPropagation();
+            const svg = event.currentTarget.ownerSVGElement;
+            const matrix = svg?.getScreenCTM();
+            if (!matrix) return;
+            const start = new DOMPoint(drag.startX, drag.startY).matrixTransform(matrix.inverse());
+            const end = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+            setExtraSeatPositions(prev => ({ ...prev, [key]: moveSmartExtraSeat({ x: drag.x + end.x - start.x, y: drag.y + end.y - start.y }, roomWidth, roomHeight) }));
+          }}
+          onPointerUp={event => { event.stopPropagation(); chairDragRef.current = null; }}
+          onPointerCancel={() => { chairDragRef.current = null; }}
+          onLostPointerCapture={() => { chairDragRef.current = null; }}
+          onClick={event => event.stopPropagation()}
+          onDoubleClick={event => event.stopPropagation()}
+          onKeyDown={event => {
+            const delta = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[event.key];
+            if (!delta) return;
+            event.preventDefault(); event.stopPropagation();
+            setExtraSeatPositions(prev => ({ ...prev, [key]: moveSmartExtraSeat({ x: point.x + (delta[0] ?? 0), y: point.y + (delta[1] ?? 0) }, roomWidth, roomHeight) }));
+          }} />
+        <path style={{ pointerEvents: 'none' }} d="M -17 -14 L -17 -9 M 17 -14 L 17 -9 M -17 -14 L 17 -14" className="stroke-muted-foreground/60" strokeWidth={2} strokeLinecap="round" />
         <rect
           x={-22} y={-10} width={44} height={24} rx={7}
           className={isClosed ? 'fill-muted stroke-destructive/60' : isDragging ? 'fill-primary/20 stroke-primary' : isOver ? 'fill-accent stroke-primary' : name ? 'fill-card stroke-border hover:stroke-primary/50' : 'fill-muted/50 stroke-border/60'}
@@ -1335,7 +1393,7 @@ export default function SmartClassroom({
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2 sm:gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
-        <span className="text-sm font-medium text-foreground">边区加座 <span className="text-xs font-normal text-muted-foreground">（无桌独立椅）</span></span>
+        <span className="text-sm font-medium text-foreground">独立座椅 <span className="text-xs font-normal text-muted-foreground">（无桌独立椅）</span></span>
         {SMART_EXTRA_SEAT_SIDES.map(side => (
           <label key={side} className="flex items-center gap-2 text-sm text-muted-foreground">
             {side === 'left' ? '左侧' : side === 'right' ? '右侧' : '后方'}
@@ -1346,7 +1404,7 @@ export default function SmartClassroom({
               value={extraSeats[side].length}
               onChange={event => setExtraSeats(prev => resizeSmartExtraSeats(prev, side, Number(event.target.value)))}
               className="h-8 w-20 text-center"
-              aria-label={`${side === 'left' ? '左侧' : side === 'right' ? '右侧' : '后方'}加座数量`}
+              aria-label={`${side === 'left' ? '左侧' : side === 'right' ? '右侧' : '后方'}独立椅数量`}
             />
             <span className="text-xs">个</span>
           </label>
@@ -1354,10 +1412,10 @@ export default function SmartClassroom({
         <span className="text-xs text-muted-foreground">独立椅容量 {extraCapacity}</span>
         {missingCapacity > 0 && (
           <Button type="button" variant="outline" className="h-8" onClick={addRecommendedExtraSeats}>
-            一键补齐 {missingCapacity} 个加座
+            一键补齐 {missingCapacity} 个独立椅
           </Button>
         )}
-        <span className="text-xs text-muted-foreground">自动排座先坐正桌，多余人员依次进入左、右、后方加座</span>
+        <span className="text-xs text-muted-foreground">自动排座先坐正桌，多余人员依次进入独立椅；拖动椅背调整位置，拖动姓名换座</span>
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border/60 bg-card/60 p-4">
@@ -1617,7 +1675,7 @@ export default function SmartClassroom({
               ...buildTableSeatIndex(assignment, closedSeats, i => `第${i + 1}桌`, new Map(students.map(s => [s.name, s.studentNumber]))),
               ...buildSmartExtraSeatIndex(extraSeats, closedSeats, new Map(students.map(s => [s.name, s.studentNumber]))),
             ]}
-            seatIndexNote="正桌按桌号，加座按左/右/后方独立椅编号就座"
+            seatIndexNote="正桌按桌号，独立椅按座位图位置就座"
           />
         )}
         {assignment.length > 0 && (
