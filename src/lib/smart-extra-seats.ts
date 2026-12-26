@@ -3,6 +3,21 @@ import type { SeatIndexEntry } from './seat-index';
 export const SMART_EXTRA_SEAT_SIDES = ['left', 'right', 'rear'] as const;
 export type SmartExtraSeatSide = (typeof SMART_EXTRA_SEAT_SIDES)[number];
 export type SmartExtraSeatAssignment = Record<SmartExtraSeatSide, string[]>;
+export interface SmartExtraSeatGrid { rows: number; cols: number }
+export type SmartExtraSeatGrids = Record<SmartExtraSeatSide, SmartExtraSeatGrid>;
+
+/** Infer old single strips; expand rows when automatic overflow adds chairs. */
+export function normalizeSmartExtraSeatGrids(value: unknown, extra: SmartExtraSeatAssignment): SmartExtraSeatGrids {
+  const source = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  return Object.fromEntries(SMART_EXTRA_SEAT_SIDES.map(side => {
+    const raw = source[side] as Partial<SmartExtraSeatGrid> | undefined;
+    const count = extra[side].length;
+    const clean = (n: unknown, fallback: number) => typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(100, Math.floor(n))) : fallback;
+    const cols = clean(raw?.cols, side === 'rear' ? count : 1);
+    const rows = clean(raw?.rows, side === 'rear' ? 1 : count);
+    return [side, { cols: count ? Math.max(1, cols) : cols, rows: count ? Math.max(rows, Math.ceil(count / Math.max(1, cols))) : rows }];
+  })) as SmartExtraSeatGrids;
+}
 
 export const EMPTY_SMART_EXTRA_SEATS: SmartExtraSeatAssignment = { left: [], right: [], rear: [] };
 
@@ -35,6 +50,13 @@ export function resizeSmartExtraSeats(
     ...current,
     [side]: Array.from({ length: count }, (_, index) => current[side][index] ?? ''),
   };
+}
+
+export function resizeSmartExtraSeatGrid(current: SmartExtraSeatAssignment, side: SmartExtraSeatSide, grid: SmartExtraSeatGrid): SmartExtraSeatAssignment {
+  const count = grid.rows * grid.cols;
+  if (count > 100) throw new Error('每个区域最多支持 100 个独立椅');
+  if (current[side].slice(count).some(name => name.trim())) throw new Error('缩小行列会移除已入座学生，请先移动这些学生');
+  return resizeSmartExtraSeats(current, side, count);
 }
 
 export function smartExtraSeatCapacity(extra: SmartExtraSeatAssignment, closedSeats: Iterable<string>): number {
@@ -146,7 +168,37 @@ export function layoutSmartExtraSeats(
   roomHeight: number,
   refs: { frontDoor: 'top' | 'bottom' | 'left' | 'right'; backDoor: 'top' | 'bottom' | 'left' | 'right'; windowPos: 'left' | 'right' },
   tableBounds?: { left: number; right: number },
+  grid?: SmartExtraSeatGrid,
 ): SmartExtraSeatPoint[] {
+  if (grid && count > 0) {
+    const cols = Math.max(1, grid.cols);
+    const rows = Math.max(grid.rows, Math.ceil(count / cols));
+    const xs: number[] = [];
+    const ys: number[] = [];
+    if (side === 'rear') {
+      let x = (roomWidth - (cols - 1) * 54) / 2;
+      for (let col = 0; col < cols; col++, x += 54) {
+        if (refs.frontDoor === 'bottom' || refs.backDoor === 'bottom') {
+          while (Math.abs(x - roomWidth / 2) < 78) x += 54;
+        }
+        xs.push(x);
+      }
+      for (let row = 0; row < rows; row++) ys.push(roomHeight - 58 - (rows - 1 - row) * 46);
+    } else {
+      const inner = side === 'left' ? (tableBounds?.left ?? 108) - 54 : (tableBounds?.right ?? roomWidth - 108) + 54;
+      for (let col = 0; col < cols; col++) xs.push(side === 'left' ? inner - (cols - 1 - col) * 54 : inner + col * 54);
+      const blocked: number[] = [];
+      if (refs.frontDoor === side) blocked.push(roomHeight / 2 - 48);
+      if (refs.backDoor === side) blocked.push(roomHeight / 2 + 48);
+      if (refs.windowPos === side) blocked.push(roomHeight / 2 - 16);
+      let y = 142;
+      for (let row = 0; row < rows; row++, y += 46) {
+        while (blocked.some(center => Math.abs(y - center) < 70)) y += 46;
+        ys.push(y);
+      }
+    }
+    return Array.from({ length: count }, (_, index) => ({ x: xs[index % cols]!, y: ys[Math.floor(index / cols)]! }));
+  }
   const points: SmartExtraSeatPoint[] = [];
   const blockedCentres: number[] = [];
   if (side === 'rear') {

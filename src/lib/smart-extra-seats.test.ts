@@ -6,6 +6,8 @@ import {
   findSmartExtraSeat,
   layoutSmartExtraSeats,
   normalizeSmartExtraSeats,
+  normalizeSmartExtraSeatGrids,
+  resizeSmartExtraSeatGrid,
   normalizeSmartExtraSeatPositions,
   moveSmartExtraSeat,
   remainingNamesAfterTables,
@@ -85,6 +87,31 @@ describe('smart classroom extra seats', () => {
 
 
 describe('independent chair positioning', () => {
+  it('creates rows × columns seats and retains occupants in row-major order', () => {
+    const current = normalizeSmartExtraSeats({ left: ['甲', '乙'] });
+    expect(resizeSmartExtraSeatGrid(current, 'left', { rows: 3, cols: 2 }).left).toEqual(['甲', '乙', '', '', '', '']);
+  });
+  it('never removes occupied chairs when reducing the grid', () => {
+    expect(() => resizeSmartExtraSeatGrid(normalizeSmartExtraSeats({ rear: ['', '', '甲'] }), 'rear', { rows: 1, cols: 2 })).toThrow('已入座');
+    expect(() => resizeSmartExtraSeatGrid(normalizeSmartExtraSeats({}), 'rear', { rows: 11, cols: 10 })).toThrow('100');
+  });
+  it('infers legacy strips and retains saved grids after overflow and serialization', () => {
+    const extra = normalizeSmartExtraSeats({ left: ['', '', ''], rear: ['', ''] });
+    const old = normalizeSmartExtraSeatGrids(undefined, extra);
+    expect(old.left).toEqual({ rows: 3, cols: 1 });
+    expect(old.rear).toEqual({ rows: 1, cols: 2 });
+    expect(normalizeSmartExtraSeatGrids(JSON.parse(JSON.stringify({ left: { rows: 1, cols: 2 } })), extra).left).toEqual({ rows: 2, cols: 2 });
+  });
+  for (const side of ['left', 'right', 'rear'] as const) {
+    it(`aligns ${side} chairs in three rows and two columns within the room`, () => {
+      const points = layoutSmartExtraSeats(side, 6, 1400, 1000, { frontDoor: 'right', backDoor: 'bottom', windowPos: 'left' }, { left: 400, right: 1000 }, { rows: 3, cols: 2 });
+      expect(new Set(points.map(p => p.x)).size).toBe(2);
+      expect(new Set(points.map(p => p.y)).size).toBe(3);
+      expect(points[0]!.y).toBe(points[1]!.y);
+      expect(points[0]!.x).toBe(points[2]!.x);
+      expect(points.every(p => p.x > 0 && p.x < 1400 && p.y > 0 && p.y < 1000)).toBe(true);
+    });
+  }
   it('persists fractional coordinates by chair identity and rejects invalid history', () => {
     expect(normalizeSmartExtraSeatPositions({ 'extra-left-0': { x: 0.6, y: 0.4 }, 'extra-right-0': { x: NaN, y: 0.3 }, bad: { x: 0.5, y: 0.5 } })).toEqual({ 'extra-left-0': { x: 0.6, y: 0.4 } });
     expect(normalizeSmartExtraSeatPositions(undefined)).toEqual({});

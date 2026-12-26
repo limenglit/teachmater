@@ -1,3 +1,7 @@
+# Independent chair grid alignment
+- [x] Add per-region rows/columns, aligned placement, reset and snapshot compatibility; reject shrinking occupied chairs and regions exceeding 100 chairs.
+- [x] Verify grid logic, student saved-coordinate navigation, real-page three-region alignment, manual adjustment/reset, local history and reload recovery, and 493px controls. Browser uses local test names; live Cloud check-in sessions and physical phones not exercised.
+
 # Smart classroom chair positioning
 - [x] Drag independent chairs by their backrest (or keyboard arrows), preserve positions in snapshots/history and navigate students to saved coordinates without “加座” labels; occupant swapping remains separate.
 - [x] 29 focused tests and build passed; real browser pointer drag, reload and local history restore passed; 390px student check-in with simulated responses verified saved-position highlighting and navigation endpoint without runtime errors. Real phone hardware and new live Cloud sessions were not exercised.

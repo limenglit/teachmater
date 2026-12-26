@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import RoundTableCheckinView from './RoundTableCheckinView';
+import { layoutSmartExtraSeats } from '@/lib/smart-extra-seats';
 
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => true }));
 vi.mock('./usePinchZoom', () => ({ usePinchZoom: () => ({ containerRef: { current: null }, transformStyle: {}, scale: 1, resetZoom: vi.fn() }) }));
@@ -12,6 +13,16 @@ vi.mock('@/contexts/language-core', () => ({
 }));
 
 describe('saved independent-chair navigation', () => {
+  it('points navigation to the second row and column of an aligned chair grid', () => {
+    const point = layoutSmartExtraSeats('rear', 6, 1400, 1000, { frontDoor: 'right', backDoor: 'bottom', windowPos: 'left' }, undefined, { rows: 3, cols: 2 })[3]!;
+    const { container } = render(<RoundTableCheckinView sceneType="smartClassroom" studentName="网格同学" seatData={[['张三']]}
+      sceneConfig={{ roomWidth: 1400, roomHeight: 1000, tableCenters: [{ x: 0.5, y: 0.5 }],
+        extraSeats: { rear: ['', '', '', '网格同学', '', ''] },
+        extraSeatPositions: { 'extra-rear-3': { x: point.x / 1400, y: point.y / 1000 } } }} />);
+    const target = screen.getByTestId('student-extra-rear-3');
+    expect(target).toHaveAttribute('data-my-seat', 'true');
+    expect(container.querySelector('path[stroke-dasharray]')?.getAttribute('d')).toMatch(new RegExp(`L${40 + point.x * 0.3},${40 + point.y * 0.3}$`));
+  });
   it('uses saved room coordinates, even when a left chair is moved across the room', () => {
     const { container } = render(<RoundTableCheckinView
       sceneType="smartClassroom" studentName="李四" seatData={[['张三']]}
