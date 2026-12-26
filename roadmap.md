@@ -1,6 +1,6 @@
 # Mobile smart classroom readability
-- [ ] Enlarge tables safely, fit labels, default to own-seat focus with overview toggle, and add same-table detail/roster without altering saved coordinates.
-- [ ] Regenerate student translations/styles; verify geometry tests and mobile round/square/custom/independent-chair navigation.
+- [x] Enlarge tables within neighbour spacing, fit labels (dense/long labels use seat numbers with full names in details), default to own-seat focus with overview toggle, and add same-table detail/roster without altering saved coordinates.
+- [x] Regenerated six-language student dictionaries and legacy-phone styles. 26 tests and build passed; 390px round/square/custom/independent-chair browser checks passed for focus/overview/refocus, label bounds, saved-chair position and 493px recenter. Simulated sessions only; physical phones and live sessions not exercised.
 
 # Independent chair grid alignment
 - [x] Add per-region rows/columns, aligned placement, reset and snapshot compatibility; reject shrinking occupied chairs and regions exceeding 100 chairs.

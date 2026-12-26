@@ -391,13 +391,14 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
             ))}
 
             {tables.map((people, ti) => {
+              if (focused && myPos?.table !== ti) return null;
               const center = tableCenter(ti);
               const isMyTable = myPos?.table === ti;
               const tableFill = isMyTable ? 'fill-primary/15 stroke-primary/60' : 'fill-primary/5 stroke-primary/25';
               return (
                 <g key={`tbl-${ti}`} data-testid={`student-table-${ti}`} data-my-seat={isMyTable ? 'true' : undefined}>
                   {geometry.body.kind === 'circle' ? (
-                    <circle cx={center.x} cy={center.y} r={geometry.body.r}
+                    <circle cx={center.x} cy={center.y} r={Math.min(geometry.body.r, Math.max(1, geometry.extentX - seatRadius - 3))}
                       className={tableFill} strokeWidth={isMyTable ? 2.5 : 1.5} />
                   ) : (
                     <rect x={center.x + geometry.body.x} y={center.y + geometry.body.y}
@@ -464,6 +465,7 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
             })}
 
             {(['left', 'right', 'rear'] as const).flatMap(side => extraSeats[side].map((seatName, index) => {
+              if (focused && (myExtraPos?.side !== side || myExtraPos.index !== index)) return null;
               const center = extraCenter(side, index);
               const isMine = myExtraPos?.side === side && myExtraPos.index === index;
               const isFriend = isFriendSeat(seatName);
