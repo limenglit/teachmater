@@ -5,6 +5,8 @@ const d: Record<string, string> = {
  "seat.editor.common.off": "Off",
  "seat.nav.backDoor": "Back door",
  "seat.nav.banquetHall": "Banquet hall",
+ "seat.nav.chairDetail": "Independent chairs · Seat details",
+ "seat.nav.chairDetailHint": "Match map numbers to full names. Use the map for actual positions and zoom to see nearby seats.",
  "seat.nav.classroomDirBottom": "Walk along the aisle to row {0}, then turn {1} to seat No.{2}",
  "seat.nav.classroomDirLeft": "Walk along the left aisle to row {0}, then turn right to seat No.{1}",
  "seat.nav.classroomDirRight": "Walk along the right aisle to row {0}, then turn left to seat No.{1}",

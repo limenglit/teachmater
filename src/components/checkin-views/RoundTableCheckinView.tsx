@@ -260,10 +260,19 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
 
   const navPath = activeDoor ? buildPath(activeDoor.side) : [];
   const focused = sceneType === 'smartClassroom' && isMobile && !overview;
-  const focusW = myExtraPos ? 110 : Math.max(110, geometry.extentX * 2 + 48);
-  const focusH = myExtraPos ? 110 : Math.max(110, geometry.extentY * 2 + 48);
+  const regionCenters = myExtraPos ? extraSeats[myExtraPos.side].map((_, index) => extraCenter(myExtraPos.side, index)) : [];
+  const regionBounds = regionCenters.length ? {
+    left: Math.min(...regionCenters.map(p => p.x)) - 20,
+    top: Math.min(...regionCenters.map(p => p.y)) - 25,
+    right: Math.max(...regionCenters.map(p => p.x)) + 20,
+    bottom: Math.max(...regionCenters.map(p => p.y)) + 25,
+  } : null;
+  const focusW = regionBounds ? Math.max(60, regionBounds.right - regionBounds.left) : Math.max(110, geometry.extentX * 2 + 48);
+  const focusH = regionBounds ? Math.max(60, regionBounds.bottom - regionBounds.top) : Math.max(110, geometry.extentY * 2 + 48);
+  const focusCenter = regionBounds ? { x: (regionBounds.left + regionBounds.right) / 2, y: (regionBounds.top + regionBounds.bottom) / 2 } : myCenter;
+  const labelScale = scale * (focused ? Math.min(280 / focusW, 320 / focusH) : 1);
   const mapViewBox = focused
-    ? `${myCenter.x - focusW / 2} ${myCenter.y - focusH / 2} ${focusW} ${focusH}`
+    ? `${focusCenter.x - focusW / 2} ${focusCenter.y - focusH / 2} ${focusW} ${focusH}`
     : `0 0 ${svgW} ${svgH}`;
   const pathD = navPath.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
 
@@ -449,24 +458,30 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
             })}
 
             {(['left', 'right', 'rear'] as const).flatMap(side => extraSeats[side].map((seatName, index) => {
-              if (focused && (myExtraPos?.side !== side || myExtraPos.index !== index)) return null;
+              if (focused && myExtraPos?.side !== side) return null;
               const center = extraCenter(side, index);
               const isMine = myExtraPos?.side === side && myExtraPos.index === index;
               const isFriend = isFriendSeat(seatName);
+              const baseWidth = exactRoom ? 34 * roomScale : isMobile ? 30 : 38;
+              const baseHeight = exactRoom ? 22 * roomScale : isMobile ? 18 : 20;
               let chairFit = 1;
               for (const otherSide of ['left', 'right', 'rear'] as const) {
                 for (let j = 0; j < extraSeats[otherSide].length; j++) {
                   if (otherSide === side && j === index) continue;
                   const other = extraCenter(otherSide, j);
-                  chairFit = Math.min(chairFit, Math.max(Math.abs(center.x - other.x) / 34, Math.abs(center.y - other.y) / 34));
+                  chairFit = Math.min(chairFit, Math.max(Math.abs(center.x - other.x) / (baseWidth + 2), Math.abs(center.y - other.y) / (baseHeight + 2)));
                 }
               }
-              const width = (exactRoom ? 34 * roomScale : isMobile ? 30 : 38) * Math.max(0.2, chairFit);
-              const height = (exactRoom ? 22 * roomScale : isMobile ? 18 : 20) * Math.max(0.2, chairFit);
+              const width = baseWidth * Math.max(0.2, chairFit);
+              const height = baseHeight * Math.max(0.2, chairFit);
               const units = Array.from(seatName).reduce((w, ch) => w + (/[\u4e00-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
               const fontSize = Math.min(height * 0.45, isMobile ? 8 : 9.5, Math.max(1, width - 4) / Math.max(1, units));
+              const compact = fontSize * labelScale < 5;
+              const label = compact ? String(index + 1) : seatName;
+              const renderedFont = compact ? Math.min(height * 0.65, Math.max(1, width - 2) / String(index + 1).length) : fontSize;
               return (
                 <g key={`extra-${side}-${index}`} data-my-seat={isMine ? 'true' : undefined} data-testid={`student-extra-${side}-${index}`}>
+                  <title>{index + 1} · {seatName || t('seat.nav.emptySeat')}</title>
                   <path d={`M ${center.x - width / 2 + 4} ${center.y - height / 2 - 4} L ${center.x + width / 2 - 4} ${center.y - height / 2 - 4}`}
                     className="stroke-muted-foreground/60" strokeWidth={1.5} strokeLinecap="round" />
                   <rect x={center.x - width / 2} y={center.y - height / 2} width={width} height={height} rx={5}
@@ -476,11 +491,11 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
                     {side === 'left' ? '左' : side === 'right' ? '右' : '后'}{index + 1}
                   </text>}
                   {isMine && <circle cx={center.x} cy={center.y - height / 2 - 14} r={3} className="fill-primary"><animate attributeName="r" values="2;4;2" dur="1.2s" repeatCount="indefinite" /></circle>}
-                  {seatName && (
+                  {(seatName || compact) && (
                     <text x={center.x} y={center.y + 1} textAnchor="middle" dominantBaseline="middle"
                       className={`pointer-events-none ${isMine ? 'fill-primary-foreground font-bold' : 'fill-foreground'}`}
-                      textLength={Math.min(Math.max(1, width - 4), units * fontSize)} lengthAdjust="spacingAndGlyphs"
-                      style={{ fontSize }}>{seatName}</text>
+                      textLength={Math.min(Math.max(1, width - 2), (compact ? label.length * 0.55 : units) * renderedFont)} lengthAdjust="spacingAndGlyphs"
+                      style={{ fontSize: renderedFont }}>{label}</text>
                   )}
                 </g>
               );
@@ -488,6 +503,22 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
           </svg>
         </div>
       </div>
+
+      {sceneType === 'smartClassroom' && myExtraPos && (
+        <section data-testid="my-chair-detail" className="rounded-xl border border-border bg-card p-4 space-y-3">
+          <h3 className="text-base font-semibold text-center">{extraSideText(myExtraPos.side)} · {t('seat.nav.chairDetail')}</h3>
+          <p className="text-sm text-muted-foreground text-center">{t('seat.nav.chairDetailHint')}</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {extraSeats[myExtraPos.side].map((person, index) => {
+              const mine = index === myExtraPos.index;
+              return <div key={index} data-testid={`chair-detail-${index}`} className={`flex items-start gap-2 rounded-lg border p-3 text-sm ${mine ? 'border-primary/40 bg-primary/10' : 'border-border'}`}>
+                <span className="shrink-0 font-semibold text-primary">{index + 1}</span>
+                <span className="min-w-0 break-words">{person || t('seat.nav.emptySeat')}{mine && <strong className="ml-2 text-primary">{t('seat.nav.mySeat')}</strong>}</span>
+              </div>;
+            })}
+          </div>
+        </section>
+      )}
 
       {sceneType === 'smartClassroom' && myPos && (
         <section data-testid="my-table-detail" className="rounded-xl border border-border bg-card p-4 space-y-3">

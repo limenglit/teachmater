@@ -4,6 +4,8 @@ const d: Record<string, string> = {
  "seat.editor.common.off": "閉",
  "seat.nav.backDoor": "後ドア",
  "seat.nav.banquetHall": "宴会場",
+ "seat.nav.chairDetail": "独立した椅子・座席一覧",
+ "seat.nav.chairDetailHint": "地図の番号と氏名を照合してください。実際の位置は地図で確認し、拡大して隣席を見られます。",
  "seat.nav.classroomDirBottom": "通路を進んで{0}列目へ、次に{1}に進んで{2}列目へ",
  "seat.nav.classroomDirLeft": "左通路を{0}列目へ、次に右へ進んで{1}列目へ",
  "seat.nav.classroomDirRight": "右通路を{0}列目へ、次に左へ進んで{1}列目へ",

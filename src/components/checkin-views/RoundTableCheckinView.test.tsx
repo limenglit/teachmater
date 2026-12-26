@@ -13,6 +13,33 @@ vi.mock('@/contexts/language-core', () => ({
 }));
 
 describe('saved independent-chair navigation', () => {
+  it.each(['left', 'right', 'rear'] as const)('shows full %s region names and keeps all regional chairs in closeup at saved positions', (side) => {
+    render(<RoundTableCheckinView sceneType="smartClassroom" studentName="本人"
+      seatData={[["正桌同学"]]} sceneConfig={{ roomWidth: 1000, roomHeight: 800, tableCenters: [{ x: 0.5, y: 0.5 }],
+        extraSeats: { [side]: ['欧阳长姓名同学', '本人', ''] },
+        extraSeatPositions: { [`extra-${side}-0`]: { x: 0.4, y: 0.8 }, [`extra-${side}-1`]: { x: 0.45, y: 0.8 }, [`extra-${side}-2`]: { x: 0.5, y: 0.8 } } }} />);
+    const details = screen.getByTestId('my-chair-detail');
+    expect(details).toHaveTextContent('欧阳长姓名同学');
+    expect(screen.getByTestId('chair-detail-1')).toHaveTextContent('seat.nav.mySeat');
+    expect(screen.getByTestId('chair-detail-2')).toHaveTextContent('seat.nav.emptySeat');
+    expect(screen.getByTestId('smart-seat-map')).toHaveAttribute('viewBox', '0 0 380 320');
+    const centers = () => [0, 1, 2].map(index => {
+      const rect = screen.getByTestId(`student-extra-${side}-${index}`).querySelector('rect')!;
+      return Number(rect.getAttribute('x')) + Number(rect.getAttribute('width')) / 2;
+    });
+    expect(centers()).toEqual([160, 175, 190]);
+    fireEvent.click(screen.getByRole('button', { name: 'seat.nav.seatCloseup' }));
+    const map = screen.getByTestId('smart-seat-map');
+    const [x, y, w, h] = map.getAttribute('viewBox')!.split(' ').map(Number) as [number, number, number, number];
+    expect(centers()).toEqual([160, 175, 190]);
+    expect(x).toBeLessThan(160);
+    expect(x + w).toBeGreaterThan(190);
+    expect(y).toBeLessThan(232);
+    expect(y + h).toBeGreaterThan(232);
+    expect(screen.getByTestId(`student-extra-${side}-1`)).toHaveAttribute('data-my-seat', 'true');
+    expect(screen.queryByTestId('student-table-0')).not.toBeInTheDocument();
+  });
+
   it('points navigation to the second row and column of an aligned chair grid', () => {
     const point = layoutSmartExtraSeats('rear', 6, 1400, 1000, { frontDoor: 'right', backDoor: 'bottom', windowPos: 'left' }, undefined, { rows: 3, cols: 2 })[3]!;
     const { container } = render(<RoundTableCheckinView sceneType="smartClassroom" studentName="网格同学" seatData={[['张三']]}

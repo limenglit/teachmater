@@ -4,6 +4,8 @@ const d: Record<string, string> = {
  "seat.editor.common.off": "닫힘",
  "seat.nav.backDoor": "뒷문",
  "seat.nav.banquetHall": "연회장",
+ "seat.nav.chairDetail": "독립 의자 · 좌석 목록",
+ "seat.nav.chairDetailHint": "지도 번호와 이름을 확인하세요. 실제 위치는 지도를 따르며 확대해서 옆자리를 볼 수 있습니다.",
  "seat.nav.classroomDirBottom": "복도를 따라 {0}열로 가서 {1}쪽으로 {2}열까지",
  "seat.nav.classroomDirLeft": "왼쪽 복도를 따라 {0}열로 가서 오른쪽으로 {1}열까지",
  "seat.nav.classroomDirRight": "오른쪽 복도를 따라 {0}열로 가서 왼쪽으로 {1}열까지",

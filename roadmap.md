@@ -1,3 +1,7 @@
+# Independent chair student details
+- [x] Show the whole occupied region in closeup with proportional chairs and readable zoom-aware labels.
+- [x] Add full-name regional details with current-seat highlighting. 29 tests and build passed; simulated 390px left/right/rear, 493px and desktop scans verified whole-region closeup, full/long names, empty seats, self highlighting, saved coordinates, zoom/reset and overview. English scan and existing round/square/custom table touch-pinch/drag regressions passed. Physical phones and live sessions not exercised.
+
 # Smart classroom overview-first correction
 - [x] Restore proportional furniture and overview-first entry; preserve manual zoom and same-table details.
 - [x] 29 tests and build passed; simulated round/square/custom/chair scan flows at 390px, 493px and desktop verified overview → closeup → overview, same-table names, wheel reset, touch pinch and drag. Physical phones and live sessions not exercised.

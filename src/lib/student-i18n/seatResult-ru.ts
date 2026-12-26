@@ -4,6 +4,8 @@ const d: Record<string, string> = {
  "seat.editor.common.off": "Откл",
  "seat.nav.backDoor": "Задняя дверь",
  "seat.nav.banquetHall": "Банкетный зал",
+ "seat.nav.chairDetail": "Отдельные стулья · Места",
+ "seat.nav.chairDetailHint": "Сопоставьте номера на карте с именами. Расположение смотрите на карте; увеличьте её для просмотра соседей.",
  "seat.nav.classroomDirBottom": "Идите по коридору к ряду {0}, затем поверните {1} к колонке {2}",
  "seat.nav.classroomDirLeft": "Идите по левому коридору к ряду {0}, затем направо к колонке {1}",
  "seat.nav.classroomDirRight": "Идите по правому коридору к ряду {0}, затем налево к колонке {1}",

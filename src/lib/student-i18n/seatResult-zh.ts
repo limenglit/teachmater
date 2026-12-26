@@ -5,6 +5,8 @@ const d: Record<string, string> = {
  "seat.editor.common.off": "关",
  "seat.nav.backDoor": "后门",
  "seat.nav.banquetHall": "宴会厅",
+ "seat.nav.chairDetail": "独立座椅 · 座位明细",
+ "seat.nav.chairDetailHint": "按地图编号核对完整姓名；座位位置以地图为准，可手动放大查看邻座。",
  "seat.nav.classroomDirBottom": "沿走廊向前走到第 {0} 排，再向{1}找到第 {2} 号座位",
  "seat.nav.classroomDirLeft": "沿左侧走廊走到第 {0} 排，再向右找到第 {1} 号座位",
  "seat.nav.classroomDirRight": "沿右侧走廊走到第 {0} 排，再向左找到第 {1} 号座位",
