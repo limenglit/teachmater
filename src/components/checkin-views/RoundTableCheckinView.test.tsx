@@ -49,19 +49,30 @@ describe('saved independent-chair navigation', () => {
 
 describe('mobile table readability', () => {
   const base = { roomWidth: 1020, roomHeight: 720, tableCenters: [{ x: 0.25, y: 0.3 }, { x: 0.5, y: 0.3 }], tableCols: 2 };
-  it('enlarges seat spacing while preserving saved table centres and supports overview and refocus', () => {
+  it('only recenters to the closeup on an explicit recenter request', () => {
+    const props = { sceneType: 'smartClassroom', studentName: '李四', seatData: [['李四']], sceneConfig: base };
+    const { rerender } = render(<RoundTableCheckinView {...props} recenterSignal={0} />);
+    expect(screen.getByTestId('smart-seat-map')).toHaveAttribute('viewBox', '0 0 386 296');
+    rerender(<RoundTableCheckinView {...props} recenterSignal={1} />);
+    expect(screen.getByTestId('smart-seat-map').getAttribute('viewBox')).not.toBe('0 0 386 296');
+  });
+  it('starts with the full room and proportional seats, then allows an explicit closeup', () => {
     render(<RoundTableCheckinView sceneType="smartClassroom" studentName="李四" seatData={[["张三", "李四", "王五", "赵六", "钱七", "孙八"], ["甲", "乙", "丙", "丁", "戊", "己"]]} sceneConfig={base} />);
     const firstSeat = screen.getByTestId('student-table-0-seat-0').querySelector('circle')!;
-    expect(Number(firstSeat.getAttribute('cy'))).toBeCloseTo(104.8 - 52 * (76.5 / (2 * 66)));
+    expect(Number(firstSeat.getAttribute('cy'))).toBeCloseTo(104.8 - 52 * 0.3);
     const label = screen.getByTestId('student-table-0-seat-1').querySelector('text')!;
     expect(Number(label.getAttribute('textLength'))).toBeLessThanOrEqual(19);
     const map = screen.getByTestId('smart-seat-map');
-    expect(map.getAttribute('viewBox')).not.toBe('0 0 386 296');
+    expect(map).toHaveAttribute('viewBox', '0 0 386 296');
+    expect(screen.getByTestId('student-table-1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'seat.nav.roomOverview' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'seat.nav.roomOverview' }));
     expect(map).toHaveAttribute('viewBox', '0 0 386 296');
     fireEvent.click(screen.getByRole('button', { name: 'seat.nav.seatCloseup' }));
     expect(map.getAttribute('viewBox')).not.toBe('0 0 386 296');
     expect(screen.getByTestId('my-table-detail')).toHaveTextContent('李四');
+    fireEvent.click(screen.getByRole('button', { name: 'seat.nav.roomOverview' }));
+    expect(map).toHaveAttribute('viewBox', '0 0 386 296');
   });
   it.each(['square', 'custom'])('keeps full names in the %s table detail and confines map text to its seat', (tableShape) => {
     render(<RoundTableCheckinView sceneType="smartClassroom" studentName="欧阳长姓名同学" seatData={[["欧阳长姓名同学", "陈同学"]]} sceneConfig={{ ...base, tableShape }} />);

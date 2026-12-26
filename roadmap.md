@@ -1,5 +1,9 @@
+# Smart classroom overview-first correction
+- [x] Restore proportional furniture and overview-first entry; preserve manual zoom and same-table details.
+- [x] 29 tests and build passed; simulated round/square/custom/chair scan flows at 390px, 493px and desktop verified overview → closeup → overview, same-table names, wheel reset, touch pinch and drag. Physical phones and live sessions not exercised.
+
 # Mobile smart classroom readability
-- [x] Enlarge tables within neighbour spacing, fit labels (dense/long labels use seat numbers with full names in details), default to own-seat focus with overview toggle, and add same-table detail/roster without altering saved coordinates.
+- [x] Fit labels (dense/long labels use seat numbers with full names in details) and add same-table detail/roster without altering saved coordinates. Furniture enlargement and initial focus are superseded by the overview-first correction above.
 - [x] Regenerated six-language student dictionaries and legacy-phone styles. 26 tests and build passed; 390px round/square/custom/independent-chair browser checks passed for focus/overview/refocus, label bounds, saved-chair position and 493px recenter. Simulated sessions only; physical phones and live sessions not exercised.
 
 # Independent chair grid alignment

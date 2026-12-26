@@ -37,6 +37,8 @@ export function usePinchZoom(minScale = 0.5, maxScale = 4, resetDeps: Dependency
     initialMidY: 0,
     initialTranslateX: 0,
     initialTranslateY: 0,
+    anchorX: 0,
+    anchorY: 0,
     isPinching: false,
     // single-finger pan
     isPanning: false,
@@ -105,6 +107,9 @@ export function usePinchZoom(minScale = 0.5, maxScale = 4, resetDeps: Dependency
       g.initialMidY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
       g.initialTranslateX = current.translateX;
       g.initialTranslateY = current.translateY;
+      const rect = containerRef.current?.getBoundingClientRect();
+      g.anchorX = rect ? g.initialMidX - (rect.left + rect.width / 2) + current.translateX : 0;
+      g.anchorY = rect ? g.initialMidY - (rect.top + rect.height / 2) + current.translateY : 0;
     } else if (e.touches.length === 1 && stateRef.current.scale > 1) {
       g.isPanning = true;
       g.panStartX = e.touches[0].clientX;
@@ -131,8 +136,9 @@ export function usePinchZoom(minScale = 0.5, maxScale = 4, resetDeps: Dependency
 
       const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
       const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-      const translateX = g.initialTranslateX + (midX - g.initialMidX);
-      const translateY = g.initialTranslateY + (midY - g.initialMidY);
+      const ratio = scale / g.initialScale;
+      const translateX = g.anchorX - (g.anchorX - g.initialTranslateX) * ratio + (midX - g.initialMidX);
+      const translateY = g.anchorY - (g.anchorY - g.initialTranslateY) * ratio + (midY - g.initialMidY);
 
       enqueueTransform({ scale, translateX, translateY });
     } else if (g.isPanning && e.touches.length === 1) {
@@ -187,6 +193,20 @@ export function usePinchZoom(minScale = 0.5, maxScale = 4, resetDeps: Dependency
       handleTouchStart(e);
     };
 
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const current = pendingStateRef.current ?? stateRef.current;
+      const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1);
+      const scale = Math.min(maxScale, Math.max(minScale, current.scale * Math.exp(-dy * 0.0015)));
+      const rect = el.getBoundingClientRect();
+      const displayed = stateRef.current;
+      const px = e.clientX - (rect.left + rect.width / 2) + displayed.translateX;
+      const py = e.clientY - (rect.top + rect.height / 2) + displayed.translateY;
+      const ratio = scale / current.scale;
+      enqueueTransform({ scale, translateX: px - (px - current.translateX) * ratio, translateY: py - (py - current.translateY) * ratio });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('touchstart', onStart, { passive: false });
     el.addEventListener('touchmove', handleTouchMove, { passive: false });
     el.addEventListener('touchend', handleTouchEnd);
@@ -198,12 +218,13 @@ export function usePinchZoom(minScale = 0.5, maxScale = 4, resetDeps: Dependency
         rafIdRef.current = null;
       }
       pendingStateRef.current = null;
+      el.removeEventListener('wheel', onWheel);
       el.removeEventListener('touchstart', onStart);
       el.removeEventListener('touchmove', handleTouchMove);
       el.removeEventListener('touchend', handleTouchEnd);
       el.removeEventListener('touchcancel', handleTouchEnd);
     };
-  }, [handleTouchStart, handleTouchMove, handleTouchEnd, handleDoubleTapReset]);
+  }, [handleTouchStart, handleTouchMove, handleTouchEnd, handleDoubleTapReset, enqueueTransform, minScale, maxScale]);
 
   const transformStyle: React.CSSProperties = {
     transform: `translate(${state.translateX}px, ${state.translateY}px) scale(${state.scale})`,

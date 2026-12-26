@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { Navigation, Volume2 } from 'lucide-react';
 import { useAutoCenterMySeat } from './useAutoCenterMySeat';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -50,8 +50,13 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
   const tableCols = (sceneConfig.tableCols as number) || Math.ceil(Math.sqrt(tables.length));
   const tableRows = Math.ceil(tables.length / tableCols);
   const isMobile = useIsMobile();
-  const [overview, setOverview] = useState(false);
-  useEffect(() => setOverview(false), [studentName, recenterSignal]);
+  const [overview, setOverview] = useState(true);
+  const previousRecenter = useRef(recenterSignal);
+  useEffect(() => setOverview(true), [studentName]);
+  useEffect(() => {
+    if (previousRecenter.current !== recenterSignal) setOverview(false);
+    previousRecenter.current = recenterSignal;
+  }, [recenterSignal]);
 
   const myPos = useMemo(() => {
     for (let ti = 0; ti < tables.length; ti++) {
@@ -101,33 +106,11 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
     () => readTableShapeConfig(sceneConfig, seatsPerTable),
     [sceneConfig, seatsPerTable],
   );
-  // Room coordinates stay unchanged. Enlarge the furniture only when its
-  // footprint fits between neighbouring table centres and saved chairs.
+  // Match the teacher's physical layout; students enlarge the whole map,
+  // never the furniture alone, so saved spacing stays intact.
   const roomScale = isMobile ? 0.3 : 0.45;
   const rawGeometry = useMemo(() => getTableGeometry(shape, 0, 0, options), [shape, options]);
-  const geometryScale = useMemo(() => {
-    if (!exactRoom) return (isMobile ? 36 : 48) / REFERENCE_ROUND_ORBIT;
-    let fit = isMobile ? 0.58 : 0.72;
-    const centers = sceneConfig.tableCenters as { x: number; y: number }[];
-    const w = Number(sceneConfig.roomWidth) * roomScale;
-    const h = Number(sceneConfig.roomHeight) * roomScale;
-    const ex = rawGeometry.extentX + 14;
-    const ey = rawGeometry.extentY + 14;
-    for (let i = 0; i < tables.length; i++) {
-      const a = centers[i];
-      if (!a) continue;
-      // Leave the original furniture size when a saved layout is very dense.
-      for (let j = i + 1; j < tables.length; j++) {
-        const b = centers[j];
-        if (!b) continue;
-        fit = Math.min(fit, Math.max(Math.abs(a.x - b.x) * w / (2 * ex), Math.abs(a.y - b.y) * h / (2 * ey)));
-      }
-      for (const b of Object.values(savedChairPositions)) {
-        fit = Math.min(fit, Math.max(Math.max(0, Math.abs(a.x - b.x) * w - 18) / ex, Math.max(0, Math.abs(a.y - b.y) * h - 18) / ey));
-      }
-    }
-    return Math.max(roomScale, fit);
-  }, [exactRoom, isMobile, roomScale, rawGeometry, tables.length, sceneConfig, savedChairPositions]);
+  const geometryScale = exactRoom ? roomScale : (isMobile ? 36 : 48) / REFERENCE_ROUND_ORBIT;
   const geometry = useMemo(() => {
     const geo = getTableGeometry(shape, 0, 0, options);
     return {
@@ -337,9 +320,9 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
         <ZoomIndicator scale={scale} onReset={resetZoom} />
         {sceneType === 'smartClassroom' && isMobile && (
           <div className="flex flex-wrap justify-center gap-2 mt-2">
-            <button type="button" className="rounded-lg border border-border px-3 py-2 text-sm"
+            <button type="button" className={`rounded-lg border px-3 py-2 text-sm ${overview ? 'border-primary/30 bg-primary/10 text-primary' : 'border-border'}`}
               aria-pressed={overview} onClick={() => { setOverview(true); resetZoom(); }}>{t('seat.nav.roomOverview')}</button>
-            <button type="button" className="rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-sm text-primary"
+            <button type="button" className={`rounded-lg border px-3 py-2 text-sm ${!overview ? 'border-primary/30 bg-primary/10 text-primary' : 'border-border'}`}
               aria-pressed={!overview} onClick={() => { setOverview(false); resetZoom(); }}>{t('seat.nav.seatCloseup')}</button>
           </div>
         )}
@@ -406,7 +389,8 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
                       className={tableFill} strokeWidth={isMyTable ? 2.5 : 1.5} />
                   )}
                   <text x={center.x} y={center.y + 1} textAnchor="middle" dominantBaseline="middle"
-                    className={`text-[10px] font-medium ${isMyTable ? 'fill-primary' : 'fill-muted-foreground'}`}>
+                    style={{ fontSize: exactRoom ? Math.min(10, geometryScale * 18) : 10 }}
+                    className={`font-medium ${isMyTable ? 'fill-primary' : 'fill-muted-foreground'}`}>
                     {ti + 1}{t('seat.nav.tableShort')}
                   </text>
                   {Array.from({ length: Math.max(seatSlotCount, people.length) }).map((_, si) => {
@@ -421,7 +405,7 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
                     const capUnits = Array.from(seatName).reduce((w, ch) => w + (/[\u4e00-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
                     const labelWidth = Math.max(1, (cap ? cap.w : seatRadius * 2) - 3);
                     const labelFont = Math.min(cap ? cap.h * 0.6 : 8.5, labelWidth / Math.max(1, capUnits));
-                    const compact = sceneType === 'smartClassroom' && labelFont < 5;
+                    const compact = sceneType === 'smartClassroom' && labelFont * scale < 5;
                     const displayName = compact ? String(si + 1) : seatName;
                     return (
                       <g key={si} data-testid={`student-table-${ti}-seat-${si}`}>
@@ -477,8 +461,8 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
                   chairFit = Math.min(chairFit, Math.max(Math.abs(center.x - other.x) / 34, Math.abs(center.y - other.y) / 34));
                 }
               }
-              const width = (isMobile ? 30 : 38) * Math.max(0.2, chairFit);
-              const height = (isMobile ? 18 : 20) * Math.max(0.2, chairFit);
+              const width = (exactRoom ? 34 * roomScale : isMobile ? 30 : 38) * Math.max(0.2, chairFit);
+              const height = (exactRoom ? 22 * roomScale : isMobile ? 18 : 20) * Math.max(0.2, chairFit);
               const units = Array.from(seatName).reduce((w, ch) => w + (/[\u4e00-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0);
               const fontSize = Math.min(height * 0.45, isMobile ? 8 : 9.5, Math.max(1, width - 4) / Math.max(1, units));
               return (
@@ -488,7 +472,7 @@ export default function RoundTableCheckinView({ seatData, sceneConfig, studentNa
                   <rect x={center.x - width / 2} y={center.y - height / 2} width={width} height={height} rx={5}
                     className={isMine ? 'fill-primary stroke-primary' : isFriend ? 'fill-accent stroke-primary/70' : seatName ? 'fill-card stroke-border' : 'fill-muted/30 stroke-border/40'}
                     strokeWidth={isMine ? 2.5 : 1.2} />
-                  {chairFit > 0.8 && <text x={center.x} y={center.y - height / 2 - 7} textAnchor="middle" className={`text-[7px] ${isMine ? 'fill-primary font-bold' : 'fill-muted-foreground'}`}>
+                  {!exactRoom && chairFit > 0.8 && <text x={center.x} y={center.y - height / 2 - 7} textAnchor="middle" className={`text-[7px] ${isMine ? 'fill-primary font-bold' : 'fill-muted-foreground'}`}>
                     {side === 'left' ? '左' : side === 'right' ? '右' : '后'}{index + 1}
                   </text>}
                   {isMine && <circle cx={center.x} cy={center.y - height / 2 - 14} r={3} className="fill-primary"><animate attributeName="r" values="2;4;2" dur="1.2s" repeatCount="indefinite" /></circle>}
