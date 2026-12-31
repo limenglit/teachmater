@@ -118,3 +118,10 @@ describe('analyzeSeatCheckinCoverage', () => {
     expect(dup.duplicateNames).toEqual(['张三']);
   });
 });
+
+it('includes meeting head seats in coverage and readiness without counting labels', () => {
+  const data = { headLeft: '甲', headRight: '乙', mainTop: ['丙'], mainBottom: ['丁'], companionTop: [['戊']], companionBottom: [['己']], label: '会议室' };
+  expect(evaluateSeatCheckinReadiness(data).assignedCount).toBe(6);
+  expect(analyzeSeatCheckinCoverage(data, ['甲', '乙', '丙', '丁', '戊', '己']).unseatedNames).toEqual([]);
+  expect(analyzeSeatCheckinCoverage(data, ['甲', '乙', '丙', '丁', '戊', '己']).assignedCount).toBe(6);
+});

@@ -1,3 +1,5 @@
+import { seatHealth, smartChairExpansion } from '@/lib/seat-capacity';
+import { SeatActionBar, SeatCapacityBanner, SeatChartExport, SeatCheckinAction, useSeatWorkflowCopy } from './SeatWorkflow';
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -16,7 +18,6 @@ import {
   EMPTY_SMART_EXTRA_SEATS,
   SMART_EXTRA_SEAT_SIDES,
   buildSmartExtraSeatIndex,
-  ensureSmartExtraCapacity,
   fillSmartExtraSeats,
   layoutSmartExtraSeats,
   normalizeSmartExtraSeats,
@@ -167,6 +168,7 @@ export default function SmartClassroom({
   entryDoorMode = 'front',
 }: Props) {
   const { t } = useLanguage();
+  const workflow = useSeatWorkflowCopy();
   // 门窗位置状态
   const [frontDoor, setFrontDoor] = useState<'top' | 'bottom' | 'left' | 'right'>(frontDoorPosition);
   // 保证后门与前门不重叠
@@ -1317,6 +1319,9 @@ export default function SmartClassroom({
   }
   const extraCapacity = smartExtraSeatCapacity(extraSeats, closedSeats);
   const missingCapacity = Math.max(0, students.length - openTableCapacity - extraCapacity);
+  const openNames = assignment.flatMap((table, tableIndex) => reservedTables.has(tableIndex) ? [] : table.filter((_name, seatIndex) => !closedSeats.has(seatKey(tableIndex, seatIndex))));
+  SMART_EXTRA_SEAT_SIDES.forEach(side => extraSeats[side].forEach((name, index) => { if (!closedSeats.has(smartExtraSeatKey(side, index))) openNames.push(name); }));
+  const capacityHealth = seatHealth(students.map(student => student.name), openNames, openTableCapacity + extraCapacity);
   const changeExtraGrid = (side: SmartExtraSeatSide, field: 'rows' | 'cols', raw: number) => {
     const dimension = Math.max(0, Math.min(100, Math.floor(Number.isFinite(raw) ? raw : 0)));
     const next = { ...extraSeatGrids[side], [field]: dimension };
@@ -1333,11 +1338,11 @@ export default function SmartClassroom({
   };
 
   const addRecommendedExtraSeats = () => {
-    const result = ensureSmartExtraCapacity(extraSeats, missingCapacity);
-    if (result.added <= 0) return;
-    setExtraSeats(result.extra);
-    autoSeat(false, result.extra);
-    toast.success(`已补 ${result.added} 个独立椅，并完成排座`);
+    const { extra: next, added, remaining } = smartChairExpansion(extraSeats, missingCapacity);
+    if (!added) { toast.info('独立椅区域已满，请增加正桌或减少闭座'); return; }
+    setExtraSeats(next);
+    if (remaining) toast.warning(`已增加 ${added} 个独立椅，还缺 ${remaining} 席；原座次保持不变`);
+    else toast.success(`已增加 ${added} 个独立椅，原座次保持不变，请继续排座`);
   };
 
 
@@ -1354,6 +1359,7 @@ export default function SmartClassroom({
         refDraggingRef.current = null;
       }}
     >
+      <SeatCapacityBanner health={capacityHealth} onExpand={addRecommendedExtraSeats} expandLabel={`一键加椅 · 缺 ${missingCapacity} 席`} />
       {/* 结构设置分区 */}
       <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 mb-5 rounded-lg border border-border/60 bg-muted/20 p-3">
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -1449,16 +1455,7 @@ export default function SmartClassroom({
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border/60 bg-card/60 p-4">
-        <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
-          {t('seat.editor.common.name')}
-          <Input
-            type="text"
-            value={recordName}
-            onChange={e => setRecordName(e.target.value)}
-            placeholder={t('seat.editor.common.namePlaceholder')}
-            className="h-8 w-full sm:w-72"
-          />
-        </label>
+
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           桌型
           <select
@@ -1596,7 +1593,81 @@ export default function SmartClassroom({
           />
           {t('seat.editor.common.orgColor')}
         </label>
-        <div className="flex w-full sm:w-auto sm:min-w-[24rem] items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
+
+        <Button variant="outline" onClick={seatByLastGroups} className="gap-2">
+          <Users className="w-4 h-4" /> {t('seat.editor.common.byGroupOneTable')}
+        </Button>
+        <Button variant="outline" onClick={() => setRefPositions(defaultRefPositions)}>
+          {t('seat.editor.common.resetReferences')}
+        </Button>
+        <TitleRankConfigDialog
+          value={titleRankRuleText}
+          sceneLabel={t('seat.editor.scene.classroom')}
+          onSave={next => {
+            const saved = saveTitleRankRuleText(next, 'smartClassroom');
+            setTitleRankRuleText(saved);
+          }}
+        />
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.screen} onChange={() => toggleRefVisible('screen')} className="accent-primary" /> {t('seat.editor.common.screen')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.podium} onChange={() => toggleRefVisible('podium')} className="accent-primary" /> {t('seat.editor.common.podium')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.frontDoor} onChange={() => toggleRefVisible('frontDoor')} className="accent-primary" /> {t('seat.editor.common.frontDoor')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.backDoor} onChange={() => toggleRefVisible('backDoor')} className="accent-primary" /> {t('seat.editor.common.backDoor')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.window} onChange={() => toggleRefVisible('window')} className="accent-primary" /> {t('seat.editor.common.window')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refLocked} onChange={e => setRefLocked(e.target.checked)} className="accent-primary" /> {t('seat.editor.common.lockReferences')}
+          </label>
+        </div>
+
+
+      </div>
+
+      <SeatActionBar
+        edit={<div className="flex flex-wrap gap-2">
+          <Button onClick={() => autoSeat(false)} className="gap-2">
+            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
+          </Button>
+          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
+            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (!window.confirm(t('seat.editor.common.clearConfirm'))) return;
+              setAssignment(Array.from({ length: tableCount }, () => Array.from({ length: seatsPerTable }, () => '')));
+              setExtraSeats(prev => ({
+                left: prev.left.map(() => ''),
+                right: prev.right.map(() => ''),
+                rear: prev.rear.map(() => ''),
+              }));
+            }}
+            className="gap-2"
+            title={t('seat.editor.common.clearTitle')}
+          >
+            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
+          </Button>
+
+        </div>}
+        manage={<>        <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
+          {t('seat.editor.common.name')}
+          <Input
+            type="text"
+            value={recordName}
+            onChange={e => setRecordName(e.target.value)}
+            placeholder={t('seat.editor.common.namePlaceholder')}
+            className="h-8 w-full sm:w-72"
+          />
+        </label>        <div className="flex min-w-0 w-full flex-wrap items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
           <Button variant="outline" onClick={saveToHistory} className="gap-2 h-8" disabled={assignment.length === 0}>
             <Save className="w-4 h-4" /> {t('seat.editor.common.saveHistory')}
           </Button>
@@ -1655,45 +1726,8 @@ export default function SmartClassroom({
           >
             <Trash2 className="w-4 h-4" />
           </Button>
-        </div>
-        <Button variant="outline" onClick={seatByLastGroups} className="gap-2">
-          <Users className="w-4 h-4" /> {t('seat.editor.common.byGroupOneTable')}
-        </Button>
-        <Button variant="outline" onClick={() => setRefPositions(defaultRefPositions)}>
-          {t('seat.editor.common.resetReferences')}
-        </Button>
-        <TitleRankConfigDialog
-          value={titleRankRuleText}
-          sceneLabel={t('seat.editor.scene.classroom')}
-          onSave={next => {
-            const saved = saveTitleRankRuleText(next, 'smartClassroom');
-            setTitleRankRuleText(saved);
-          }}
-        />
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.screen} onChange={() => toggleRefVisible('screen')} className="accent-primary" /> {t('seat.editor.common.screen')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.podium} onChange={() => toggleRefVisible('podium')} className="accent-primary" /> {t('seat.editor.common.podium')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.frontDoor} onChange={() => toggleRefVisible('frontDoor')} className="accent-primary" /> {t('seat.editor.common.frontDoor')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.backDoor} onChange={() => toggleRefVisible('backDoor')} className="accent-primary" /> {t('seat.editor.common.backDoor')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.window} onChange={() => toggleRefVisible('window')} className="accent-primary" /> {t('seat.editor.common.window')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refLocked} onChange={e => setRefLocked(e.target.checked)} className="accent-primary" /> {t('seat.editor.common.lockReferences')}
-          </label>
-        </div>
-        <span className="text-xs text-muted-foreground">
-          {tFormat(t('seat.editor.smart.capacityHint'), seatsPerTable * tableCount + extraSeats.left.length + extraSeats.right.length + extraSeats.rear.length, students.length)}
-        </span>
-        {assignment.length > 0 && (
+        </div></>}
+        delivery={<><SeatCheckinAction onClick={() => { if (!students.length) { toast.info(workflow.prepare); return; } setCheckinOpen(true); }} /><SeatChartExport>        {assignment.length > 0 && (
           <ExportButtons
             targetRef={printRef}
             filename={recordName.trim() || t('seat.editor.scene.classroomFile')}
@@ -1707,37 +1741,8 @@ export default function SmartClassroom({
             ]}
             seatIndexNote="正桌按桌号，独立椅按座位图位置就座"
           />
-        )}
-        {assignment.length > 0 && (
-          <Button variant="outline" onClick={() => setCheckinOpen(true)} className="gap-2">
-            <QrCode className="w-4 h-4" /> {t('seat.editor.common.checkin')}
-          </Button>
-        )}
-        <div className="flex gap-2 ml-auto">
-          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
-            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              if (!window.confirm(t('seat.editor.common.clearConfirm'))) return;
-              setAssignment(Array.from({ length: tableCount }, () => Array.from({ length: seatsPerTable }, () => '')));
-              setExtraSeats(prev => ({
-                left: prev.left.map(() => ''),
-                right: prev.right.map(() => ''),
-                rear: prev.rear.map(() => ''),
-              }));
-            }}
-            className="gap-2"
-            title={t('seat.editor.common.clearTitle')}
-          >
-            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
-          </Button>
-          <Button onClick={() => autoSeat(false)} className="gap-2">
-            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
-          </Button>
-        </div>
-      </div>
+        )}</SeatChartExport></>}
+      />
 
       <div ref={printRef}>
         {assignment.length > 0 ? (

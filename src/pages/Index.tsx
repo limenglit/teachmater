@@ -177,7 +177,7 @@ const Index = () => {
   return (
     <ThemeProvider>
       <StudentProvider>
-        <div className="app-shell-safe flex flex-col min-h-[100dvh] lg:h-[100dvh] bg-surface lg:overflow-hidden">
+        <div className={`app-shell-safe flex flex-col min-h-[100dvh] lg:h-[100dvh] bg-surface lg:overflow-hidden ${activeTab === 'seats' ? 'seat-workspace-shell' : ''}`}>
           <WeChatBanner />
 
           {/* Header */}

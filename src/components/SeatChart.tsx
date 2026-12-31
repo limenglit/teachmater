@@ -1,3 +1,5 @@
+import { classroomCapacity, classroomExpansion, seatHealth } from '@/lib/seat-capacity';
+import { SeatActionBar, SeatCapacityBanner, SeatChartExport, SeatCheckinAction, useSeatWorkflowCopy } from './seating/SeatWorkflow';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { useStudents } from '@/contexts/StudentContext';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -91,6 +93,7 @@ export default function SeatChart() {
   // 跨班级接序排座：保留已就座学生，仅为新增名单安排剩余空位
   const [crossClassSeating, setCrossClassSeating] = useState(false);
   const { t } = useLanguage();
+  const workflow = useSeatWorkflowCopy();
   const [structureOpen, setStructureOpen] = useState(true);
   const [strategyOpen, setStrategyOpen] = useState(true);
 
@@ -974,6 +977,21 @@ export default function SeatChart() {
     return roster;
   };
 
+  const activeZones = zones.length > 0 && !zoneRosterNeedsReview;
+  const capacity = activeZones
+    ? Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => !disabledSeats.has(seatKey(r, c)) && zones.some(zone => zoneContains(zone, r, c)) ? 1 : 0)).flat().reduce<number>((sum, n) => sum + n, 0)
+    : classroomCapacity(rows, cols, disabledSeats, getColOrder(), mode === 'exam' && examSkipRow, mode === 'exam' && examSkipCol);
+  const capacityHealth = seatHealth(students.map(student => student.name), seats.flatMap((row, r) => row.filter((_name, c) => !disabledSeats.has(seatKey(r, c)))), capacity);
+  const expandedRows = classroomExpansion(rows, cols, students.length, disabledSeats, getColOrder(), mode === 'exam' && examSkipRow, mode === 'exam' && examSkipCol);
+  const expandClassroom = () => {
+    if (activeZones) { setZonesOpen(true); return; }
+    if (expandedRows <= rows) return;
+    pushHistory();
+    setRows(expandedRows);
+    if (seats.length) setSeats(prev => Array.from({ length: expandedRows }, (_, r) => Array.from({ length: cols }, (_, c) => prev[r]?.[c] ?? null)));
+    toast.success(`已增加 ${expandedRows - rows} 排，原座次保持不变，请继续排座`);
+  };
+
   const normalizeClassroomDimension = (value: number) => {
     const parsed = Number(value);
     if (!Number.isFinite(parsed)) return 2;
@@ -1413,6 +1431,7 @@ export default function SeatChart() {
 
         {isClassroomScene && (
           <>
+            <SeatCapacityBanner health={capacityHealth} onExpand={expandClassroom} expandLabel={zones.length && !zoneRosterNeedsReview ? '调整分区容量' : `一键扩容 · 增加 ${expandedRows - rows} 排`} hint={zones.length && !zoneRosterNeedsReview ? '分区排座按各区容量校验；增加全场席位不会扩大已有分区，请检查分区与班级人数。' : undefined} />
             {/* 2. 教室结构设置卡片（可折叠） */}
             <div className="mb-4 p-0 rounded-xl border border-border/60 bg-muted/10 overflow-hidden">
               <button
@@ -1673,8 +1692,9 @@ export default function SeatChart() {
               )}
             </div>
 
-            {/* 4. 操作区卡片 */}
-            <div className="mb-4 p-4 rounded-xl border border-border/60 bg-muted/10 flex flex-wrap gap-3 items-center">
+
+            <SeatActionBar
+              edit={<>
               <Button onClick={zones.length && !zoneRosterNeedsReview ? applyZoneSeating : autoSeat} className="gap-2">
                 <LayoutGrid className="w-4 h-4" /> {t('seat.autoSeat')}
               </Button>
@@ -1715,6 +1735,8 @@ export default function SeatChart() {
                 <Users className="w-4 h-4" /> {t('seat.roster.title')}
               </Button>
               <Button variant={zonesOpen ? 'secondary' : 'outline'} aria-expanded={zonesOpen} onClick={() => setZonesOpen(v => !v)} className="gap-2"><LayoutGrid className="w-4 h-4" />会场分区{zones.length ? `（${zones.length}）` : ''}</Button>
+</>}
+              manage={<>
               <div className="flex w-full sm:w-auto min-w-0 items-center gap-2">
                 <Input
                   type="text"
@@ -1785,6 +1807,30 @@ export default function SeatChart() {
                 <Trash2 className="w-4 h-4" />
               </Button>
 
+</>}
+              delivery={<><SeatCheckinAction onClick={() => { if (!students.length && !checkinStudentNames.length) { toast.info(workflow.prepare); return; } setCheckinOpen(true); }} />
+              {seats.length > 0 && (
+                <SeatShareQR
+                  classLabel={activeClassContext.label}
+                  recordName={recordName}
+                  signature={JSON.stringify([seats, Array.from(disabledSeats), windowOnLeft, indexLabelMode, colAisles, rowAisles, zones])}
+                  buildPayload={() => {
+                    const payload = buildSeatLookupPayload({
+                      seats, disabledSeats, doorOnRight: windowOnLeft, colAisles, rowAisles,
+                      labels: buildClassroomSeatIndex(seats, disabledSeats, windowOnLeft, undefined, indexLabelMode),
+                      zones,
+                    });
+                    const seated = payload.entries.map(e => e.name);
+                    let groups = buildSeatLookupGroups(loadLastGroups().map(g => ({ name: g.name, members: g.members.map(m => ({ name: m.name, leader: m.isLeader })) })), seated);
+                    let groupKind: 'group' | 'team' = 'group';
+                    if (groups.length === 0) {
+                      groups = buildSeatLookupGroups(loadLastTeams().map(t => ({ name: t.name, members: t.members.map(m => ({ name: m.name, leader: m.isCaptain })) })), seated);
+                      groupKind = 'team';
+                    }
+                    return groups.length ? { ...payload, groups, groupKind } : payload;
+                  }}
+                />
+              )}<SeatChartExport>
               {seats.length > 0 && (
                 <div
                   className="flex items-center gap-1 rounded-md border border-border bg-card px-1.5 py-1 text-xs"
@@ -1827,39 +1873,9 @@ export default function SeatChart() {
                 />
               )}
               {zones.length > 0 && <label className="flex items-center gap-2 text-sm">打印名单范围<select aria-label="打印名单范围" className="h-8 max-w-48 min-w-0 border border-input bg-background rounded-md px-2" value={exportZoneId} onChange={e => setExportZoneId(e.target.value)}><option value="">全场总索引</option>{zones.map(z => <option key={z.id} value={z.id}>{z.name} · {z.className}</option>)}</select></label>}
-              {seats.length > 0 && (
-                <SeatShareQR
-                  classLabel={activeClassContext.label}
-                  recordName={recordName}
-                  signature={JSON.stringify([seats, Array.from(disabledSeats), windowOnLeft, indexLabelMode, colAisles, rowAisles, zones])}
-                  buildPayload={() => {
-                    const payload = buildSeatLookupPayload({
-                      seats, disabledSeats, doorOnRight: windowOnLeft, colAisles, rowAisles,
-                      labels: buildClassroomSeatIndex(seats, disabledSeats, windowOnLeft, undefined, indexLabelMode),
-                      zones,
-                    });
-                    const seated = payload.entries.map(e => e.name);
-                    let groups = buildSeatLookupGroups(loadLastGroups().map(g => ({ name: g.name, members: g.members.map(m => ({ name: m.name, leader: m.isLeader })) })), seated);
-                    let groupKind: 'group' | 'team' = 'group';
-                    if (groups.length === 0) {
-                      groups = buildSeatLookupGroups(loadLastTeams().map(t => ({ name: t.name, members: t.members.map(m => ({ name: m.name, leader: m.isCaptain })) })), seated);
-                      groupKind = 'team';
-                    }
-                    return groups.length ? { ...payload, groups, groupKind } : payload;
-                  }}
-                />
-              )}
-              {seats.length > 0 && (
-                <Button
-                  onClick={() => setCheckinOpen(true)}
-                  className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground shadow-md ring-2 ring-primary/30 font-semibold"
-                >
-                  <ClipboardCheck className="w-4 h-4" />
-                  {t('seat.checkin')}
-                </Button>
-              )}
-              {zones.length > 0 && seats.length > 0 && <SeatZoneExport zones={zones} seats={seats} closed={disabledSeats} rows={rows} cols={cols} doorOnRight={windowOnLeft} title={recordName} students={students} labelMode={indexLabelMode} />}
-            </div>
+
+              {zones.length > 0 && seats.length > 0 && <SeatZoneExport zones={zones} seats={seats} closed={disabledSeats} rows={rows} cols={cols} doorOnRight={windowOnLeft} title={recordName} students={students} labelMode={indexLabelMode} />}</SeatChartExport></>}
+            />
 
             {zonesOpen && <SeatZonePanel rows={rows} cols={cols} doorOnRight={windowOnLeft} disabled={disabledSeats} zones={zones} students={students} onChange={setZones} onArrange={applyZoneSeating} onCanvasSelect={setCanvasZone} />}
 

@@ -1,3 +1,6 @@
+import { remainingNamesAfterTables } from '@/lib/smart-extra-seats';
+import { conferenceExpansion, seatHealth } from '@/lib/seat-capacity';
+import { SeatActionBar, SeatCapacityBanner, SeatChartExport, SeatCheckinAction, useSeatWorkflowCopy } from './SeatWorkflow';
 import { useState, useRef, useEffect, useMemo, type MouseEvent as ReactMouseEvent } from 'react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -62,6 +65,7 @@ function buildDefaultRefPositions(roomWidth: number, roomHeight: number): RefPos
 
 export default function ConferenceRoom({ students }: Props) {
   const { t } = useLanguage();
+  const workflow = useSeatWorkflowCopy();
   const [seatsPerSide, setSeatsPerSide] = useState(10);
   const [groupCount, setGroupCount] = useState(4);
   const [mode, setMode] = useState<ConferenceSeatMode>('orgSideRankCenter');
@@ -85,6 +89,7 @@ export default function ConferenceRoom({ students }: Props) {
   const [dragFrom, setDragFrom] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [seated, setSeated] = useState(false);
+  const hasSeatAssignment = [assignment.headLeft, assignment.headRight, ...assignment.mainTop, ...assignment.mainBottom, ...(showCompanionSeats ? [...assignment.companionTop.flat(), ...assignment.companionBottom.flat()] : [])].some(Boolean);
   const [checkinOpen, setCheckinOpen] = useState(false);
   const { replaceStudents } = useStudents();
   const { showAllClasses, setShowAllClasses, visibleHistoryItems } = useSeatHistoryClassFilter(historyItems, selectedHistoryId, setSelectedHistoryId);
@@ -145,7 +150,7 @@ export default function ConferenceRoom({ students }: Props) {
   const { className: exportClassName, resolveQrCode, handleSessionCreated } = useSeatExportQr({
     seatData: assignment,
     studentNames: students.map(s => s.name),
-    seatAssignmentReady: seated,
+    seatAssignmentReady: hasSeatAssignment,
     sceneConfig: exportSceneConfig,
     sceneType: 'conference',
   });
@@ -352,6 +357,17 @@ export default function ConferenceRoom({ students }: Props) {
       : data.companionBottom[row]?.[index] || '';
   };
 
+  const availableSlots = allSlots.filter(slot => !closedSeats.has(slot));
+  const capacityHealth = seatHealth(students.map(student => student.name), availableSlots.map(slot => getSeatValue(assignment, slot)), availableSlots.length);
+  const expansion = conferenceExpansion(seatsPerSide, companionRows, showCompanionSeats, students.length, closedSeats);
+  const expandRoom = () => {
+    if (!expansion) { toast.info('已达到会议室容量上限，请减少闭座或调整会场'); return; }
+    setSeatsPerSide(expansion.width);
+    setCompanionRows(expansion.rows);
+    setShowCompanionSeats(expansion.companion);
+    toast.success(`已增加 ${expansion.added} 个席位，原座次保持不变，请继续排座`);
+  };
+
   const setSeatValue = (data: ConferenceRoomAssignment, slot: string, value: string) => {
     if (slot === 'head-left') {
       data.headLeft = value;
@@ -462,7 +478,7 @@ export default function ConferenceRoom({ students }: Props) {
         if (name) setSeatValue(next, slot, name);
       });
 
-      const remaining = [...topQueue.slice(topSlots.length), ...bottomQueue.slice(bottomSlots.length)];
+      const remaining = remainingNamesAfterTables(names, [next.mainTop, next.mainBottom, ...next.companionTop, ...next.companionBottom]);
       neutralSlots.forEach((slot, index) => {
         const name = remaining[index];
         if (name) setSeatValue(next, slot, name);
@@ -528,7 +544,7 @@ export default function ConferenceRoom({ students }: Props) {
   });
 
   const saveToHistory = async () => {
-    if (!seated) {
+    if (!seated && !hasSeatAssignment) {
       toast.error(t('seat.editor.common.noSeatsToSave'));
       return;
     }
@@ -632,6 +648,7 @@ export default function ConferenceRoom({ students }: Props) {
           if (isClosed) return;
           const dropped = readDraggedStudentName(e);
           if (!dropped) return;
+          setSeated(true);
           e.preventDefault();
           e.stopPropagation();
           setAssignment(prev => {
@@ -761,17 +778,9 @@ export default function ConferenceRoom({ students }: Props) {
         setDropTarget(null);
       }}
     >
+      <SeatCapacityBanner health={capacityHealth} onExpand={expandRoom} expandLabel={expansion ? `一键扩容 · 增加 ${expansion.added} 席` : '调整会场容量'} hint={capacityHealth.shortage && !expansion ? '已达到会议室容量上限；请减少闭座或更换会场。' : undefined} />
       <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 mb-5 rounded-lg border border-border/60 bg-muted/20 p-3">
-        <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
-          {t('seat.editor.common.name')}
-          <Input
-            type="text"
-            value={recordName}
-            onChange={e => setRecordName(e.target.value)}
-            placeholder={t('seat.editor.common.namePlaceholder')}
-            className="h-8 w-full sm:w-72"
-          />
-        </label>
+
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           {t('seat.editor.conf.seatsPerSide')}
           <Input
@@ -852,8 +861,93 @@ export default function ConferenceRoom({ students }: Props) {
             />
           </label>
         )}
-        <div className="flex w-full sm:w-auto sm:min-w-[24rem] items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
-          <Button variant="outline" onClick={saveToHistory} className="gap-2 h-8" disabled={!seated}>
+
+        <Button variant="outline" onClick={() => setRefPositions(defaultRefPositions)}>
+          {t('seat.editor.common.resetReferences')}
+        </Button>
+        <TitleRankConfigDialog
+          value={titleRankRuleText}
+          sceneLabel={t('seat.editor.scene.conference')}
+          onSave={next => {
+            const saved = saveTitleRankRuleText(next, 'conference');
+            setTitleRankRuleText(saved);
+          }}
+        />
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.screen} onChange={() => toggleRefVisible('screen')} className="accent-primary" /> {t('seat.editor.common.screen')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.podium} onChange={() => toggleRefVisible('podium')} className="accent-primary" /> {t('seat.editor.common.podium')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.window} onChange={() => toggleRefVisible('window')} className="accent-primary" /> {t('seat.editor.common.window')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={refVisible.frontDoor}
+              onChange={() => toggleRefVisible('frontDoor')}
+              className="accent-primary"
+            />
+            {t('seat.editor.common.frontDoor')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={refVisible.backDoor}
+              onChange={() => toggleRefVisible('backDoor')}
+              className="accent-primary"
+            />
+            {t('seat.editor.common.backDoor')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refLocked} onChange={e => setRefLocked(e.target.checked)} className="accent-primary" /> {t('seat.editor.common.lockReferences')}
+          </label>
+        </div>
+
+      </div>
+
+      <SeatActionBar
+        edit={<div className="flex flex-wrap gap-2">
+          <Button onClick={() => autoSeat(false)} className="gap-2">
+            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
+          </Button>
+          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
+            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (!window.confirm(t('seat.editor.common.clearConfirm'))) return;
+              setAssignment(prev => ({
+                headLeft: '',
+                headRight: '',
+                mainTop: prev.mainTop.map(() => ''),
+                mainBottom: prev.mainBottom.map(() => ''),
+                companionTop: prev.companionTop.map(row => row.map(() => '')),
+                companionBottom: prev.companionBottom.map(row => row.map(() => '')),
+              }));
+              setSeated(true);
+            }}
+            className="gap-2"
+            title={t('seat.editor.common.clearTitle')}
+          >
+            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
+          </Button>
+
+        </div>}
+        manage={<>        <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
+          {t('seat.editor.common.name')}
+          <Input
+            type="text"
+            value={recordName}
+            onChange={e => setRecordName(e.target.value)}
+            placeholder={t('seat.editor.common.namePlaceholder')}
+            className="h-8 w-full sm:w-72"
+          />
+        </label>        <div className="flex min-w-0 w-full flex-wrap items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
+          <Button variant="outline" onClick={saveToHistory} className="gap-2 h-8" disabled={!seated && !hasSeatAssignment}>
             <Save className="w-4 h-4" /> {t('seat.editor.common.saveHistory')}
           </Button>
           <SeatHistorySelect
@@ -906,51 +1000,8 @@ export default function ConferenceRoom({ students }: Props) {
           >
             <Trash2 className="w-4 h-4" />
           </Button>
-        </div>
-        <Button variant="outline" onClick={() => setRefPositions(defaultRefPositions)}>
-          {t('seat.editor.common.resetReferences')}
-        </Button>
-        <TitleRankConfigDialog
-          value={titleRankRuleText}
-          sceneLabel={t('seat.editor.scene.conference')}
-          onSave={next => {
-            const saved = saveTitleRankRuleText(next, 'conference');
-            setTitleRankRuleText(saved);
-          }}
-        />
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.screen} onChange={() => toggleRefVisible('screen')} className="accent-primary" /> {t('seat.editor.common.screen')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.podium} onChange={() => toggleRefVisible('podium')} className="accent-primary" /> {t('seat.editor.common.podium')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.window} onChange={() => toggleRefVisible('window')} className="accent-primary" /> {t('seat.editor.common.window')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={refVisible.frontDoor}
-              onChange={() => toggleRefVisible('frontDoor')}
-              className="accent-primary"
-            />
-            {t('seat.editor.common.frontDoor')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={refVisible.backDoor}
-              onChange={() => toggleRefVisible('backDoor')}
-              className="accent-primary"
-            />
-            {t('seat.editor.common.backDoor')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refLocked} onChange={e => setRefLocked(e.target.checked)} className="accent-primary" /> {t('seat.editor.common.lockReferences')}
-          </label>
-        </div>
-        {seated && (
+        </div></>}
+        delivery={<><SeatCheckinAction onClick={() => { if (!students.length) { toast.info(workflow.prepare); return; } setCheckinOpen(true); }} /><SeatChartExport>        {(
           <ExportButtons
             targetRef={printRef}
             filename={recordName.trim() || t('seat.editor.scene.conferenceFile')}
@@ -959,43 +1010,10 @@ export default function ConferenceRoom({ students }: Props) {
             onTitleChange={setRecordName}
             hideTitleInput
           />
-        )}
-        {seated && (
-          <Button variant="outline" onClick={() => setCheckinOpen(true)} className="gap-2">
-            <QrCode className="w-4 h-4" /> {t('seat.editor.common.checkin')}
-          </Button>
-        )}
-        <div className="flex gap-2 ml-auto">
-          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
-            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              if (!window.confirm(t('seat.editor.common.clearConfirm'))) return;
-              setAssignment(prev => ({
-                headLeft: '',
-                headRight: '',
-                mainTop: prev.mainTop.map(() => ''),
-                mainBottom: prev.mainBottom.map(() => ''),
-                companionTop: prev.companionTop.map(row => row.map(() => '')),
-                companionBottom: prev.companionBottom.map(row => row.map(() => '')),
-              }));
-              setSeated(true);
-            }}
-            className="gap-2"
-            title={t('seat.editor.common.clearTitle')}
-          >
-            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
-          </Button>
-          <Button onClick={() => autoSeat(false)} className="gap-2">
-            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
-          </Button>
-        </div>
-      </div>
+        )}</SeatChartExport></>}
+      />
 
       <div ref={printRef}>
-        {seated ? (
           <div className="space-y-2">
             <div className="flex justify-end">
               <ZoomControls scale={zoom.scale} onZoomIn={zoom.zoomIn} onZoomOut={zoom.zoomOut} onFit={zoom.fitToScreen} onReset={zoom.reset} />
@@ -1083,18 +1101,7 @@ export default function ConferenceRoom({ students }: Props) {
             </div>
           </div>
         </div>
-        ) : (
-          <div className="text-center py-20 text-muted-foreground">
-            <p className="text-lg mb-2">{t('seat.editor.common.clickAutoToStart')}</p>
-            <p className="text-sm">
-              {tFormat(
-                t('seat.editor.conf.startHint'),
-                seatsPerSide,
-                showCompanionSeats ? tFormat(t('seat.editor.conf.companionDesc'), companionRows) : t('seat.editor.conf.noCompanion'),
-              )}
-            </p>
-          </div>
-        )}
+
       </div>
 
       {seated && (
@@ -1107,7 +1114,7 @@ export default function ConferenceRoom({ students }: Props) {
         onOpenChange={setCheckinOpen}
         seatData={assignment}
         studentNames={students.map(s => s.name)}
-        seatAssignmentReady={seated}
+        seatAssignmentReady={hasSeatAssignment}
         sceneType="conference"
         sceneConfig={exportSceneConfig}
         className={recordName.trim()}

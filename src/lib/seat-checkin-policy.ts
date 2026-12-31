@@ -76,7 +76,7 @@ export const evaluateSeatCheckinReadiness = (seatData: unknown): SeatCheckinRead
   // Only strings that are (a) array elements, or (b) values of a `name`-typed
   // key in an object, are treated as seat occupants. Other object string
   // properties (e.g. `id: 't1'`, `label: 'Row 1'`) must not inflate the count.
-  const NAME_KEYS = new Set(['name', 'student', 'studentName', 'occupant']);
+  const NAME_KEYS = new Set(['name', 'student', 'studentName', 'occupant', 'headLeft', 'headRight']);
   type Frame = { value: unknown; fromArray: boolean; key?: string };
   const stack: Frame[] = [{ value: seatData, fromArray: true }];
   while (stack.length > 0) {
@@ -125,7 +125,7 @@ export interface SeatCheckinCoverage {
 const collectSeatStrings = (seatData: unknown): string[] => {
   const out: string[] = [];
   const seen = new WeakSet<object>();
-  const NAME_KEYS = new Set(['name', 'student', 'studentName', 'occupant']);
+  const NAME_KEYS = new Set(['name', 'student', 'studentName', 'occupant', 'headLeft', 'headRight']);
   type Frame = { value: unknown; fromArray: boolean; key?: string };
   const stack: Frame[] = [{ value: seatData, fromArray: true }];
   while (stack.length > 0) {

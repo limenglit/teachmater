@@ -631,3 +631,21 @@ html.is-wechat [data-own-pinch] {
 /* Venue zone palette (muted Morandi tones), used as hsl(var(--zone-N)) */
 :root { --zone-1: 212 45% 58%; --zone-2: 172 35% 46%; --zone-3: 262 30% 62%; --zone-4: 28 60% 58%; --zone-5: 25 25% 48%; --zone-6: 340 35% 60%; }
 .dark { --zone-1: 212 45% 64%; --zone-2: 172 35% 54%; --zone-3: 262 32% 70%; --zone-4: 28 60% 64%; --zone-5: 25 25% 60%; --zone-6: 340 38% 68%; }
+
+/* Keep seating actions beside the roster on desktop, not under its fixed drawer. */
+@media (min-width: 1024px) {
+  .seat-workspace-shell .roster-drawer {
+    position: relative;
+    top: auto;
+    left: auto;
+    transform: none;
+    flex-shrink: 0;
+    z-index: auto;
+  }
+}
+@media (max-width: 1023px) {
+  .seat-workspace-shell .roster-drawer:not(.translate-x-0) {
+    transform: translateX(-100%);
+    pointer-events: none;
+  }
+}
