@@ -61,6 +61,7 @@ import { useStudents } from '@/contexts/StudentContext';
 import { useSeatHistoryCloud } from './useSeatHistoryCloud';
 import { useSeatHistoryClassFilter } from './useSeatHistoryClassFilter';
 import SeatHistorySelect from './SeatHistorySelect';
+import SeatParametersPanel from './SeatParametersPanel';
 import { useLanguage, tFormat } from '@/contexts/LanguageContext';
 
 interface Props {
@@ -1360,8 +1361,10 @@ export default function SmartClassroom({
       }}
     >
       <SeatCapacityBanner health={capacityHealth} onExpand={addRecommendedExtraSeats} expandLabel={`一键加椅 · 缺 ${missingCapacity} 席`} />
+      <SeatParametersPanel sceneLabel={t('seat.editor.scene.classroom')}>
+      <div className="space-y-4">
       {/* 结构设置分区 */}
-      <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 mb-5 rounded-lg border border-border/60 bg-muted/20 p-3">
+      <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           {t('seat.editor.common.frontDoor')}
           <select
@@ -1423,7 +1426,7 @@ export default function SmartClassroom({
         </label>
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center gap-2 sm:gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
         <span className="text-sm font-medium text-foreground">独立座椅 <span className="text-xs font-normal text-muted-foreground">（无桌独立椅）</span></span>
         {SMART_EXTRA_SEAT_SIDES.map(side => {
           const label = side === 'left' ? '左侧' : side === 'right' ? '右侧' : '后方';
@@ -1454,7 +1457,7 @@ export default function SmartClassroom({
         <span className="text-xs text-muted-foreground">自动排座先坐正桌，多余人员依次进入独立椅；拖动椅背调整位置，拖动姓名换座</span>
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border/60 bg-card/60 p-4">
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/60 bg-card/60 p-4">
 
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           桌型
@@ -1631,6 +1634,8 @@ export default function SmartClassroom({
 
 
       </div>
+      </div>
+      </SeatParametersPanel>
 
       <SeatActionBar
         edit={<div className="flex flex-wrap gap-2">

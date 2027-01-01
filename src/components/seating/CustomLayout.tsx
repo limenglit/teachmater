@@ -39,6 +39,7 @@ import { useStudents } from '@/contexts/StudentContext';
 import { useSeatHistoryCloud } from './useSeatHistoryCloud';
 import { useSeatHistoryClassFilter } from './useSeatHistoryClassFilter';
 import SeatHistorySelect from './SeatHistorySelect';
+import SeatParametersPanel from './SeatParametersPanel';
 import { snapState, pushUndo as pushUndoLib, popUndo, popRedo, type BulkSnap } from '@/lib/bulk-undo';
 import { computeSegments, alignRow, placementCols, type SeatAlignment } from '@/lib/seat-alignment';
 
@@ -1137,6 +1138,9 @@ export default function CustomLayout({ students }: Props) {
           )}
         </div>
 
+      </div>
+      <SeatParametersPanel sceneLabel={t('seat.editor.scene.custom') || '自定义场景'}>
+      <div className="rounded-xl border border-border bg-card/60 p-3 space-y-3">
         {/* Preset scenes */}
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-primary/30 bg-primary/5 px-3 py-2">
           <span className="text-xs font-medium text-foreground/80">
@@ -1376,6 +1380,7 @@ export default function CustomLayout({ students }: Props) {
           {t('seat.custom.tips') || '提示：Shift+点击座位可关闭/开放单个座位；Shift+点击行号或列号可关闭/开放整行或整列；拖动姓名可互换座位；行/列走道按需开关。'}
         </p>
       </div>
+      </SeatParametersPanel>
 
       {/* Stage (exported area) */}
       <div ref={printRef} className="rounded-2xl border border-border bg-muted/10 p-3 overflow-auto max-h-[75vh]">

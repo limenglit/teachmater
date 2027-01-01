@@ -58,6 +58,7 @@ import { seatLabelFontPx } from '@/lib/seat-label-size';
 import { diffRoster, applyRosterDiffToNames, findUnseated, fillEmptySeats, describeRosterSync, type RosterRef } from '@/lib/roster-sync';
 import PendingMembersPanel from '@/components/teamwork/PendingMembersPanel';
 import SeatZonePanel from '@/components/seating/SeatZonePanel';
+import SeatParametersPanel from '@/components/seating/SeatParametersPanel';
 import SeatZoneExport from '@/components/seating/SeatZoneExport';
 import type { CanvasZoneSelect } from '@/components/seating/SeatZonePanel';
 const zoneColorVar = (i: number) => `var(--zone-${(i % 6) + 1})`;
@@ -1419,7 +1420,7 @@ export default function SeatChart() {
 
   return (
     <div data-testid="seat-chart-panel" className="flex-1 p-4 sm:p-8 pb-[max(1rem,env(safe-area-inset-bottom))] overflow-auto">
-      <div className="max-w-6xl mx-auto">
+      <div className="mx-auto w-full max-w-[1600px]">
         {/* 1. 教室类型选择 */}
         <div className="flex flex-wrap gap-2 mb-5 pb-1">
           {SCENES.map(s => (
@@ -1432,6 +1433,8 @@ export default function SeatChart() {
         {isClassroomScene && (
           <>
             <SeatCapacityBanner health={capacityHealth} onExpand={expandClassroom} expandLabel={zones.length && !zoneRosterNeedsReview ? '调整分区容量' : `一键扩容 · 增加 ${expandedRows - rows} 排`} hint={zones.length && !zoneRosterNeedsReview ? '分区排座按各区容量校验；增加全场席位不会扩大已有分区，请检查分区与班级人数。' : undefined} />
+            <SeatParametersPanel sceneLabel={SCENES.find(s => s.id === scene)?.label}>
+            <div className="space-y-4">
             {/* 2. 教室结构设置卡片（可折叠） */}
             <div className="mb-4 p-0 rounded-xl border border-border/60 bg-muted/10 overflow-hidden">
               <button
@@ -1692,6 +1695,9 @@ export default function SeatChart() {
               )}
             </div>
 
+
+            </div>
+            </SeatParametersPanel>
 
             <SeatActionBar
               edit={<>

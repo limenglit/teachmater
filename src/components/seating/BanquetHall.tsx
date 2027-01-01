@@ -38,6 +38,7 @@ import { useStudents } from '@/contexts/StudentContext';
 import { useSeatHistoryCloud } from './useSeatHistoryCloud';
 import { useSeatHistoryClassFilter } from './useSeatHistoryClassFilter';
 import SeatHistorySelect from './SeatHistorySelect';
+import SeatParametersPanel from './SeatParametersPanel';
 import { useLanguage, tFormat } from '@/contexts/LanguageContext';
 
 interface Props {
@@ -909,7 +910,8 @@ export default function BanquetHall({ students }: Props) {
         seatDraggingRef.current = false;
       }}
     >
-      <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 mb-5 rounded-lg border border-border/60 bg-muted/20 p-3">
+      <SeatParametersPanel sceneLabel={t('seat.editor.scene.banquet')}>
+      <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
         <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
           {t('seat.editor.common.name')}
           <Input
@@ -975,7 +977,10 @@ export default function BanquetHall({ students }: Props) {
           />
           {t('seat.editor.common.orgColor')}
         </label>
+      </div>
+      </SeatParametersPanel>
 
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-muted/20 p-3">
         <div className="flex w-full sm:w-auto sm:min-w-[24rem] items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
           <Button variant="outline" onClick={saveToHistory} className="gap-2 h-8" disabled={assignment.length === 0}>
             <Save className="w-4 h-4" /> {t('seat.editor.common.saveHistory')}

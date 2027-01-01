@@ -32,6 +32,7 @@ import { useStudents } from '@/contexts/StudentContext';
 import { useSeatHistoryCloud } from './useSeatHistoryCloud';
 import { useSeatHistoryClassFilter } from './useSeatHistoryClassFilter';
 import SeatHistorySelect from './SeatHistorySelect';
+import SeatParametersPanel from './SeatParametersPanel';
 import { useLanguage, tFormat } from '@/contexts/LanguageContext';
 
 interface Props {
@@ -779,7 +780,8 @@ export default function ConferenceRoom({ students }: Props) {
       }}
     >
       <SeatCapacityBanner health={capacityHealth} onExpand={expandRoom} expandLabel={expansion ? `一键扩容 · 增加 ${expansion.added} 席` : '调整会场容量'} hint={capacityHealth.shortage && !expansion ? '已达到会议室容量上限；请减少闭座或更换会场。' : undefined} />
-      <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 mb-5 rounded-lg border border-border/60 bg-muted/20 p-3">
+      <SeatParametersPanel sceneLabel={t('seat.editor.scene.conference')}>
+      <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
 
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           {t('seat.editor.conf.seatsPerSide')}
@@ -907,6 +909,7 @@ export default function ConferenceRoom({ students }: Props) {
         </div>
 
       </div>
+      </SeatParametersPanel>
 
       <SeatActionBar
         edit={<div className="flex flex-wrap gap-2">

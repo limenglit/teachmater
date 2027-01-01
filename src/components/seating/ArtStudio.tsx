@@ -11,6 +11,7 @@ import LeavePoolPanel from './LeavePoolPanel';
 import { useGridLeavePool } from './useGridLeavePool';
 
 import { useLanguage, tFormat } from '@/contexts/LanguageContext';
+import SeatParametersPanel from './SeatParametersPanel';
 
 interface Props {
   students: { id: string; name: string; organization?: string; title?: string }[];
@@ -540,6 +541,7 @@ export default function ArtStudio({ students }: Props) {
         </div>
       </div>
 
+      <SeatParametersPanel sceneLabel={t('seat.editor.art.title')}>
       <div className="rounded-xl border border-border p-3 sm:p-4 bg-card/70 space-y-3">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="text-muted-foreground">{t('seat.editor.art.preset')}</span>
@@ -595,6 +597,7 @@ export default function ArtStudio({ students }: Props) {
           </label>
         </div>
       </div>
+      </SeatParametersPanel>
 
       <div ref={printRef} className="rounded-2xl border border-border bg-background p-3 sm:p-5">
         {showPeripheralZones && (

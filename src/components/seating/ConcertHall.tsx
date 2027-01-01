@@ -27,6 +27,7 @@ import { useStudents } from '@/contexts/StudentContext';
 import { useSeatHistoryCloud } from './useSeatHistoryCloud';
 import { useSeatHistoryClassFilter } from './useSeatHistoryClassFilter';
 import SeatHistorySelect from './SeatHistorySelect';
+import SeatParametersPanel from './SeatParametersPanel';
 import { evaluateSeatCheckinReadiness } from '@/lib/seat-checkin-policy';
 import type { StudentGender } from '@/hooks/useStudentStore';
 import { useLanguage, tFormat } from '@/contexts/LanguageContext';
@@ -602,7 +603,8 @@ export default function ConcertHall({ students }: Props) {
 
   return (
     <div onPointerUp={() => { setDragFrom(null); setDropTarget(null); }} onPointerCancel={() => { setDragFrom(null); setDropTarget(null); }} onMouseLeave={() => { setDragFrom(null); setDropTarget(null); }}>
-      <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 mb-5 rounded-lg border border-border/60 bg-muted/20 p-3">
+      <SeatParametersPanel sceneLabel={t('seat.editor.scene.concert')}>
+      <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
         <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
           {t('seat.editor.common.name')}
           <Input
@@ -687,6 +689,10 @@ export default function ConcertHall({ students }: Props) {
               onChange={e => setGroupCount(Math.max(2, Math.min(20, Number(e.target.value))))} className="w-16 h-8 text-center" />
           </label>
         )}
+      </div>
+      </SeatParametersPanel>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-muted/20 p-3">
         <div className="flex w-full sm:w-auto sm:min-w-[24rem] items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
           <Button variant="outline" onClick={saveToHistory} className="gap-2 h-8" disabled={assignment.length === 0}>
             <Save className="w-4 h-4" /> {t('seat.editor.common.saveHistory')}
