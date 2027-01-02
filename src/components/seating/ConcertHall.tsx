@@ -259,7 +259,11 @@ export default function ConcertHall({ students }: Props) {
     'inline-flex items-center justify-center w-5 h-5 rounded-md border border-primary/30 bg-background/80 text-[11px] leading-none';
   const refTextClass = 'text-[11px] font-medium leading-none tracking-wide';
 
+  // Only a real roster change recalculates rows; mounting must keep the restored hall.
+  const rosterSizeRef = useRef(students.length);
   useEffect(() => {
+    if (rosterSizeRef.current === students.length) return;
+    rosterSizeRef.current = students.length;
     const nextRows = concertAutoRows(students.length, seatsPerRow, closedSeats);
     // A roster change may add rows, but never hides rows people already sit in.
     const names = new Set(students.map(s => s.name));
