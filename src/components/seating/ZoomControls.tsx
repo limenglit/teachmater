@@ -9,11 +9,27 @@ export interface UseSceneZoomOptions {
   min?: number;
   max?: number;
   step?: number;
+  /**
+   * Layout width that decides the starting zoom. While set, the whole room
+   * width stays visible until the teacher zooms by hand; dragging items around
+   * must not change this value, or the canvas would rescale mid-drag.
+   */
+  autoFitWidth?: number;
 }
 
-export function useSceneZoom({ contentWidth, contentHeight, min = 0.3, max = 2, step = 0.1 }: UseSceneZoomOptions) {
+export function useSceneZoom({ contentWidth, contentHeight, min = 0.3, max = 2, step = 0.1, autoFitWidth }: UseSceneZoomOptions) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [scale, setScale] = useState(1);
+  const [scale, applyScale] = useState(1);
+  const touchedRef = useRef(false);
+  const contentWidthRef = useRef(contentWidth);
+  contentWidthRef.current = contentWidth;
+  /** Current zoom for drag handlers: screen pixels / scaleRef.current = room pixels. */
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
+  const setScale = useCallback<Dispatch<SetStateAction<number>>>(value => {
+    touchedRef.current = true;
+    applyScale(value);
+  }, []);
 
   const fitToScreen = useCallback(() => {
     const el = containerRef.current;
@@ -23,24 +39,26 @@ export function useSceneZoom({ contentWidth, contentHeight, min = 0.3, max = 2, 
     if (cw <= 0 || ch <= 0 || contentWidth <= 0 || contentHeight <= 0) return;
     const next = Math.min(cw / contentWidth, ch / contentHeight, 1);
     setScale(Math.max(min, Math.min(max, Number(next.toFixed(3)))));
-  }, [contentWidth, contentHeight, min, max]);
+  }, [contentWidth, contentHeight, min, max, setScale]);
 
-  const zoomIn = useCallback(() => setScale(s => Math.min(max, Number((s + step).toFixed(3)))), [max, step]);
-  const zoomOut = useCallback(() => setScale(s => Math.max(min, Number((s - step).toFixed(3)))), [min, step]);
-  const reset = useCallback(() => setScale(1), []);
+  const zoomIn = useCallback(() => setScale(s => Math.min(max, Number((s + step).toFixed(3)))), [max, step, setScale]);
+  const zoomOut = useCallback(() => setScale(s => Math.max(min, Number((s - step).toFixed(3)))), [min, step, setScale]);
+  const reset = useCallback(() => setScale(1), [setScale]);
 
-  // Re-fit when container size changes drastically (initial mount)
   useEffect(() => {
     const el = containerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => {
-      // intentionally no auto-fit on resize to avoid surprising users; user can click 适应
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    if (!el || !autoFitWidth) return;
+    const fitWidth = () => {
+      if (touchedRef.current || el.clientWidth <= 0 || contentWidthRef.current <= 0) return;
+      applyScale(Math.max(min, Math.min(1, Math.floor((el.clientWidth / contentWidthRef.current) * 1000) / 1000)));
+    };
+    fitWidth();
+    const observer = new ResizeObserver(fitWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [autoFitWidth, min]);
 
-  return { containerRef, scale, setScale, fitToScreen, zoomIn, zoomOut, reset };
+  return { containerRef, scale, scaleRef, setScale, fitToScreen, zoomIn, zoomOut, reset };
 }
 
 interface UseZoomGesturesOptions {

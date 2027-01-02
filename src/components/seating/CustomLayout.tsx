@@ -1,11 +1,14 @@
+import { SeatActionBar, SeatCapacityBanner, SeatChartExport, SeatCheckinAction, useSeatWorkflowCopy } from './SeatWorkflow';
+import { customExpansion, seatHealth, shapeSeats } from '@/lib/seat-capacity';
+import ZoomScene from './ZoomScene';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SeatCell } from './SeatCell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Plus, Minus, Shuffle, RotateCcw, DoorOpen, Presentation, Wind, Save, QrCode, Trash2, Pencil, Undo2, Redo2, Upload, Loader2 } from 'lucide-react';
+import { Plus, Minus, Shuffle, LayoutGrid, RotateCcw, DoorOpen, Presentation, Wind, Save, Trash2, Pencil, Undo2, Redo2, Upload, Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { useLanguage } from '@/contexts/LanguageContext';
+import { useLanguage, tFormat } from '@/contexts/LanguageContext';
 import { toast } from 'sonner';
 import ExportButtons from '@/components/ExportButtons';
 import SeatCheckinDialog from '@/components/SeatCheckinDialog';
@@ -56,6 +59,7 @@ const MAX_ROWS = 30;
 
 export default function CustomLayout({ students }: Props) {
   const { t: tRaw } = useLanguage();
+  const workflow = useSeatWorkflowCopy();
   // Fallback wrapper: t() returns the key itself when a translation is missing,
   // which breaks the `t('x') || '中文默认'` pattern used throughout this file.
   // Coerce missing keys to '' so the || fallback shows Chinese instead of raw keys.
@@ -620,6 +624,8 @@ export default function CustomLayout({ students }: Props) {
    *  do not re-render when `seats` updates during/after a drop. */
   const seatsRef = useRef(seats);
   seatsRef.current = seats;
+  const rowColsRef = useRef(rowCols);
+  rowColsRef.current = rowCols;
   const perfModeRef = useRef(perfMode);
   perfModeRef.current = perfMode;
 
@@ -648,7 +654,8 @@ export default function CustomLayout({ students }: Props) {
     clearStudentDropHint(e);
     const dropped = readDraggedStudentName(e);
     if (dropped) {
-      setSeats(prev => applyStudentDropToGrid(prev, dropped, r, c));
+      // Rows added since the last arrangement have no cells yet.
+      setSeats(prev => applyStudentDropToGrid(shapeSeats(prev, rowColsRef.current), dropped, r, c));
       dragFromRef.current = null;
       setDropTarget(null);
       return;
@@ -656,7 +663,7 @@ export default function CustomLayout({ students }: Props) {
     const from = dragFromRef.current;
     if (!from) return;
     setSeats(prev => {
-      const next = prev.map(row => [...row]);
+      const next: (string | null)[][] = shapeSeats(prev, rowColsRef.current);
       const tmp = next[r]?.[c] ?? null;
       if (next[r]) next[r][c] = next[from.r][from.c];
       next[from.r][from.c] = tmp;
@@ -852,6 +859,26 @@ export default function CustomLayout({ students }: Props) {
 
   const studentNames = useMemo(() => students.map(s => s.name), [students]);
   const seatAssignmentReady = seats.some(row => row.some(n => !!n));
+  const capacityHealth = seatHealth(
+    studentNames,
+    shapeSeats(seats, rowCols).flatMap((row, r) => row.filter((_, c) => !disabled.has(seatKey(r, c)))),
+    totalSeats,
+  );
+  const expansion = capacityHealth.shortage > 0 ? customExpansion(rowCols, disabled, students.length, MAX_ROWS) : null;
+  const expandRoom = () => {
+    if (!expansion) return;
+    setRowCols(expansion.rowCols);
+    setDisabled(expansion.closed);
+    setRowSegAlign(prev => {
+      const next = { ...prev };
+      for (let r = rowCols.length; r < expansion.rowCols.length; r++) segments.forEach((_, i) => {
+        const value = prev[alignKey(expansion.template, i)];
+        if (value) next[alignKey(r, i)] = value;
+      });
+      return next;
+    });
+    toast.success(tFormat(workflow.expanded, expansion.added));
+  };
 
   const { resolveQrCode, handleSessionCreated } = useSeatExportQr({
     seatData: seats,
@@ -976,62 +1003,15 @@ export default function CustomLayout({ students }: Props) {
   );
 
   return (
-    <div className="space-y-4">
-      {/* Toolbar */}
+    <div>
+      <SeatCapacityBanner
+        health={capacityHealth}
+        {...(expansion ? { onExpand: expandRoom, expandLabel: tFormat(workflow.expandBy, expansion.added) } : {})}
+        {...(capacityHealth.shortage && !expansion ? { hint: workflow.limit } : {})}
+      />
+      <SeatParametersPanel sceneLabel={t('seat.editor.scene.custom') || '自定义场景'}>
       <div className="rounded-xl border border-border bg-card/60 p-3 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={() => autoSeat(false)}>{t('seat.custom.autoSeat') || '一键排座'}</Button>
-          <Button size="sm" variant="secondary" onClick={() => autoSeat(true)}><Shuffle className="w-3.5 h-3.5 mr-1" />{t('seat.custom.shuffle') || '随机'}</Button>
-          <Button size="sm" variant="outline" onClick={clearSeats}><RotateCcw className="w-3.5 h-3.5 mr-1" />{t('seat.custom.clear') || '清空'}</Button>
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            className="hidden"
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) handleImageUpload(f); }}
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => imageInputRef.current?.click()}
-            disabled={imageParsing}
-            title={t('seat.custom.uploadImageHint') || '上传座位示意图，AI 自动生成布局与姓名'}
-            className="gap-1.5"
-          >
-            {imageParsing
-              ? <><Loader2 className="w-3.5 h-3.5 animate-spin" />{t('seat.custom.uploadImageParsing') || '识别中...'}</>
-              : <><Upload className="w-3.5 h-3.5" />{t('seat.custom.uploadImage') || '上传图片识别'}</>}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={undoBulk}
-            disabled={undoStack.length === 0}
-            title={t('seat.custom.undoBulk') || '撤销批量行/列开关 (Ctrl+Z)'}
-          >
-            <Undo2 className="w-3.5 h-3.5 mr-1" />{t('seat.custom.undo') || '撤销'}{undoStack.length > 0 ? ` (${undoStack.length})` : ''}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={redoBulk}
-            disabled={redoStack.length === 0}
-            title={t('seat.custom.redoBulk') || '重做批量行/列开关 (Ctrl+Shift+Z)'}
-          >
-            <Redo2 className="w-3.5 h-3.5 mr-1" />{t('seat.custom.redo') || '重做'}{redoStack.length > 0 ? ` (${redoStack.length})` : ''}
-          </Button>
-
-          <Button
-            size="sm"
-            variant={perfMode ? 'default' : 'outline'}
-            onClick={() => setPerfMode(v => !v)}
-            title={t('seat.custom.perfModeHint') || '性能模式：拖拽时关闭悬停高亮与即时反馈，适合大场地'}
-          >
-            ⚡ {t('seat.custom.perfMode') || '性能模式'}{perfMode ? ` · ${t('seat.custom.on') || '开'}` : ''}
-          </Button>
-
-
-
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
             {t('seat.editor.common.mode') || '策略'}
             <select
@@ -1046,101 +1026,25 @@ export default function CustomLayout({ students }: Props) {
               <option value="byOrgTitle">{t('seat.custom.stratByOrgTitle') || '单位集中＋职务排序'}</option>
             </select>
           </label>
-
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
             <input type="checkbox" checked={showOrgColorMark} onChange={(e) => setShowOrgColorMark(e.target.checked)} className="accent-primary" />
             {t('seat.editor.common.orgColor') || '单位上色'}
           </label>
-
           <TitleRankConfigDialog
             value={titleRankRuleText}
             sceneLabel={t('seat.editor.scene.custom') || '自定义场景'}
             onSave={(next) => { const saved = saveTitleRankRuleText(next, 'customLayout'); setTitleRankRuleText(saved); }}
           />
-
-          <span className="text-xs text-muted-foreground ml-auto">
-            {t('seat.custom.totalSeats') || '可用座位'}: <b>{totalSeats}</b> · {t('seat.custom.totalStudents') || '名单'}: <b>{students.length}</b>
-          </span>
+          <Button
+            size="sm"
+            variant={perfMode ? 'default' : 'outline'}
+            onClick={() => setPerfMode(v => !v)}
+            title={t('seat.custom.perfModeHint') || '性能模式：拖拽时关闭悬停高亮与即时反馈，适合大场地'}
+          >
+            ⚡ {t('seat.custom.perfMode') || '性能模式'}{perfMode ? ` · ${t('seat.custom.on') || '开'}` : ''}
+          </Button>
         </div>
 
-        {/* Save / history / checkin / export */}
-        <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-2">
-          <Input
-            type="text"
-            value={recordName}
-            onChange={(e) => setRecordName(e.target.value)}
-            placeholder={t('seat.editor.common.namePlaceholder') || '记录名称'}
-            className="h-8 w-full sm:w-56 text-xs"
-          />
-          <Button size="sm" variant="outline" onClick={saveToHistory} disabled={!seatAssignmentReady} className="gap-1.5 h-8">
-            <Save className="w-3.5 h-3.5" />{t('seat.editor.common.saveHistory') || '保存历史'}
-          </Button>
-          <SeatHistorySelect
-            items={visibleHistoryItems}
-            value={selectedHistoryId}
-            onChange={setSelectedHistoryId}
-            placeholder={t('seat.editor.common.selectHistory') || '选择历史记录'}
-            showAllClasses={showAllClasses}
-            onShowAllClasses={setShowAllClasses}
-            className="h-8 text-xs px-2 rounded border border-input bg-background flex-1 sm:flex-none sm:min-w-[14rem] sm:max-w-72"
-          />
-          <Button size="sm" variant="outline" disabled={!selectedHistoryId} onClick={restoreFromHistory} className="gap-1.5 h-8">
-            <RotateCcw className="w-3.5 h-3.5" />{t('seat.editor.common.restoreHistory') || '恢复'}
-          </Button>
-          <Button
-            size="icon" variant="outline" className="h-8 w-8" disabled={!selectedHistoryId}
-            title={t('seat.editor.common.renameTitle') || '重命名'}
-            onClick={async () => {
-              const id = selectedHistoryId;
-              const current = historyItems.find(h => h.id === id);
-              if (!id || !current) return;
-              const next = window.prompt(t('seat.editor.common.renamePrompt') || '请输入新名称', current.name)?.trim();
-              if (!next || next === current.name) return;
-              await renameCloudSeatHistory(id, next);
-              renameSeatHistoryLocal('custom_layout', id, next);
-              setHistoryItems(prev => prev.map(h => (h.id === id ? { ...h, name: next } : h)));
-              toast.success(t('seat.editor.common.renamed') || '已重命名');
-            }}
-          >
-            <Pencil className="w-3.5 h-3.5" />
-          </Button>
-          <Button
-            size="icon" variant="outline" className="h-8 w-8 text-destructive hover:text-destructive" disabled={!selectedHistoryId}
-            title={t('seat.editor.common.deleteTitle') || '删除'}
-            onClick={async () => {
-              const id = selectedHistoryId;
-              if (!id) return;
-              if (!window.confirm(t('seat.editor.common.deleteConfirm') || '确定删除？')) return;
-              await deleteCloudSeatHistory(id);
-              deleteSeatHistoryLocal('custom_layout', id);
-              setHistoryItems(prev => prev.filter(h => h.id !== id));
-              setSelectedHistoryId('');
-              toast.success(t('seat.editor.common.deleted') || '已删除');
-            }}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </Button>
-
-          {seatAssignmentReady && (
-            <>
-              <ExportButtons
-                targetRef={printRef}
-                filename={recordName.trim() || (t('seat.editor.scene.custom') || '自定义座次表')}
-                resolveQrCode={resolveQrCode}
-                titleValue={recordName}
-                onTitleChange={setRecordName}
-                hideTitleInput
-              />
-              <Button size="sm" variant="outline" onClick={() => setCheckinOpen(true)} className="gap-1.5 h-8">
-                <QrCode className="w-3.5 h-3.5" />{t('seat.editor.common.checkin') || '签到'}
-              </Button>
-            </>
-          )}
-        </div>
-
-      </div>
-      <SeatParametersPanel sceneLabel={t('seat.editor.scene.custom') || '自定义场景'}>
-      <div className="rounded-xl border border-border bg-card/60 p-3 space-y-3">
         {/* Preset scenes */}
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-primary/30 bg-primary/5 px-3 py-2">
           <span className="text-xs font-medium text-foreground/80">
@@ -1153,7 +1057,7 @@ export default function CustomLayout({ students }: Props) {
               if (v === 'irregular3') applyIrregularHallPreset();
               e.currentTarget.value = '';
             }}
-            className="h-7 text-xs px-2 rounded border border-input bg-background"
+            className="h-7 min-w-0 max-w-full text-xs px-2 rounded border border-input bg-background"
             title={t('seat.custom.presetPickHint') || '选择一个内置示例快速填充布局'}
           >
             <option value="">{t('seat.custom.presetPick') || '选择示例…'}</option>
@@ -1169,7 +1073,7 @@ export default function CustomLayout({ students }: Props) {
         {/* Row config */}
         <div className="space-y-1.5">
           <div className="text-xs font-medium text-foreground/80">{t('seat.custom.rowsConfig') || '各行列数（按行独立设置）'}</div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {rowCols.map((n, r) => (
               <div key={`rc-${r}`} className="flex items-center gap-1.5">
                 <Label className="text-[11px] text-muted-foreground w-10 shrink-0">{(t('seat.custom.row') || '第')}{r + 1}{(t('seat.custom.rowSuffix') || '行')}</Label>
@@ -1191,7 +1095,7 @@ export default function CustomLayout({ students }: Props) {
         </div>
 
         {/* Aisles: vertical + horizontal */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3">
           <div className="space-y-1.5">
             <div className="text-xs font-medium text-foreground/80">{t('seat.custom.colAislesConfig')}</div>
             <div className="flex flex-wrap gap-1.5">
@@ -1267,7 +1171,7 @@ export default function CustomLayout({ students }: Props) {
               {t('seat.custom.applyAlignmentAll') || '重新应用全部对齐'}
             </Button>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-56 overflow-auto pr-1">
+          <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-auto pr-1">
             {rowCols.map((_, r) => {
               const segCount = segments.length;
               // Whole-row select shows current value only when all segments share it.
@@ -1332,7 +1236,7 @@ export default function CustomLayout({ students }: Props) {
 
 
         {/* Doors / podium / window */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3">
           <div className="space-y-1.5">
             <div className="text-xs font-medium flex items-center gap-1"><DoorOpen className="w-3.5 h-3.5" />{t('seat.custom.doors') || '门'}</div>
             <div className="space-y-1">
@@ -1382,8 +1286,134 @@ export default function CustomLayout({ students }: Props) {
       </div>
       </SeatParametersPanel>
 
+      <SeatActionBar
+        edit={<div className="flex flex-wrap gap-2">
+          <Button onClick={() => autoSeat(false)} className="gap-2">
+            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
+          </Button>
+          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
+            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
+          </Button>
+          <Button variant="outline" onClick={() => { if (window.confirm(t('seat.editor.common.clearConfirm'))) clearSeats(); }} className="gap-2" title={t('seat.editor.common.clearTitle')}>
+            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
+          </Button>
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) handleImageUpload(f); }}
+          />
+          <Button
+            variant="outline"
+            onClick={() => imageInputRef.current?.click()}
+            disabled={imageParsing}
+            title={t('seat.custom.uploadImageHint') || '上传座位示意图，AI 自动生成布局与姓名'}
+            className="gap-2"
+          >
+            {imageParsing
+              ? <><Loader2 className="w-4 h-4 animate-spin" />{t('seat.custom.uploadImageParsing') || '识别中...'}</>
+              : <><Upload className="w-4 h-4" />{t('seat.custom.uploadImage') || '上传图片识别'}</>}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={undoBulk}
+            disabled={undoStack.length === 0}
+            title={t('seat.custom.undoBulk') || '撤销批量行/列开关 (Ctrl+Z)'}
+            className="gap-2"
+          >
+            <Undo2 className="w-4 h-4" />{t('seat.custom.undo') || '撤销'}{undoStack.length > 0 ? ` (${undoStack.length})` : ''}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={redoBulk}
+            disabled={redoStack.length === 0}
+            title={t('seat.custom.redoBulk') || '重做批量行/列开关 (Ctrl+Shift+Z)'}
+            className="gap-2"
+          >
+            <Redo2 className="w-4 h-4" />{t('seat.custom.redo') || '重做'}{redoStack.length > 0 ? ` (${redoStack.length})` : ''}
+          </Button>
+        </div>}
+        manage={<>
+        <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
+          {t('seat.editor.common.name')}
+          <Input
+            type="text"
+            value={recordName}
+            onChange={e => setRecordName(e.target.value)}
+            placeholder={t('seat.editor.common.namePlaceholder') || '记录名称'}
+            className="h-8 w-full sm:w-72"
+          />
+        </label>
+        <div className="flex min-w-0 w-full flex-wrap items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
+          <Button variant="outline" onClick={saveToHistory} disabled={!seatAssignmentReady} className="gap-2 h-8">
+            <Save className="w-4 h-4" />{t('seat.editor.common.saveHistory') || '保存历史'}
+          </Button>
+          <SeatHistorySelect
+            items={visibleHistoryItems}
+            value={selectedHistoryId}
+            onChange={setSelectedHistoryId}
+            placeholder={t('seat.editor.common.selectHistory') || '选择历史记录'}
+            showAllClasses={showAllClasses}
+            onShowAllClasses={setShowAllClasses}
+          />
+          <Button variant="outline" disabled={!selectedHistoryId} onClick={restoreFromHistory} className="gap-2 h-8">
+            <RotateCcw className="w-4 h-4" />{t('seat.editor.common.restoreHistory') || '恢复'}
+          </Button>
+          <Button
+            size="icon" variant="outline" className="h-8 w-8" disabled={!selectedHistoryId}
+            title={t('seat.editor.common.renameTitle') || '重命名'}
+            onClick={async () => {
+              const id = selectedHistoryId;
+              const current = historyItems.find(h => h.id === id);
+              if (!id || !current) return;
+              const next = window.prompt(t('seat.editor.common.renamePrompt') || '请输入新名称', current.name)?.trim();
+              if (!next || next === current.name) return;
+              await renameCloudSeatHistory(id, next);
+              renameSeatHistoryLocal('custom_layout', id, next);
+              setHistoryItems(prev => prev.map(h => (h.id === id ? { ...h, name: next } : h)));
+              toast.success(t('seat.editor.common.renamed') || '已重命名');
+            }}
+          >
+            <Pencil className="w-4 h-4" />
+          </Button>
+          <Button
+            size="icon" variant="outline" className="h-8 w-8 text-destructive hover:text-destructive" disabled={!selectedHistoryId}
+            title={t('seat.editor.common.deleteTitle') || '删除'}
+            onClick={async () => {
+              const id = selectedHistoryId;
+              if (!id) return;
+              if (!window.confirm(t('seat.editor.common.deleteConfirm') || '确定删除？')) return;
+              await deleteCloudSeatHistory(id);
+              deleteSeatHistoryLocal('custom_layout', id);
+              setHistoryItems(prev => prev.filter(h => h.id !== id));
+              setSelectedHistoryId('');
+              toast.success(t('seat.editor.common.deleted') || '已删除');
+            }}
+          >
+            <Trash2 className="w-4 h-4" />
+          </Button>
+        </div>
+        </>}
+        delivery={<>
+          <SeatCheckinAction onClick={() => { if (!students.length) { toast.info(workflow.prepare); return; } setCheckinOpen(true); }} />
+          <SeatChartExport>
+          <ExportButtons
+            targetRef={printRef}
+            filename={recordName.trim() || (t('seat.editor.scene.custom') || '自定义座次表')}
+            resolveQrCode={resolveQrCode}
+            titleValue={recordName}
+            onTitleChange={setRecordName}
+            hideTitleInput
+          />
+          </SeatChartExport>
+        </>}
+      />
+
       {/* Stage (exported area) */}
-      <div ref={printRef} className="rounded-2xl border border-border bg-muted/10 p-3 overflow-auto max-h-[75vh]">
+      <div ref={printRef}>
+        <ZoomScene>
+        <div className="rounded-xl border border-border bg-card/40 p-4">
         {podiumBadge('top')}
         {doorBadge('top')}
 
@@ -1396,7 +1426,7 @@ export default function CustomLayout({ students }: Props) {
             {podiumSide === 'left' && <span className="text-[10px] bg-accent/30 px-2 py-0.5 rounded">{t('seat.nav.podium') || '讲台'}</span>}
           </div>
 
-          <div className="flex-1 min-w-0 overflow-x-auto">
+          <div className="flex-1">
             <div className="flex flex-col gap-1.5">
               {renderColHeader()}
               {rowCols.map((_, r) => (
@@ -1425,6 +1455,8 @@ export default function CustomLayout({ students }: Props) {
 
         {doorBadge('bottom')}
         {podiumBadge('bottom')}
+        </div>
+        </ZoomScene>
       </div>
 
       <SeatCheckinDialog

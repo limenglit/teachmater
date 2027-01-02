@@ -1,7 +1,11 @@
+import { SeatActionBar, SeatCapacityBanner, SeatChartExport, SeatCheckinAction, useSeatWorkflowCopy } from './SeatWorkflow';
+import { labCapacity, labExpansion, seatHealth, type LabSide } from '@/lib/seat-capacity';
+import { evaluateSeatCheckinReadiness } from '@/lib/seat-checkin-policy';
+import { remainingNamesAfterTables } from '@/lib/smart-extra-seats';
 import { useState, useRef, useEffect, useMemo, type MouseEvent as ReactMouseEvent } from 'react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { LayoutGrid, Shuffle, QrCode, Save, RotateCcw, Trash2, Pencil } from 'lucide-react';
+import { LayoutGrid, Shuffle, Save, RotateCcw, Trash2, Pencil } from 'lucide-react';
 import ExportButtons from '@/components/ExportButtons';
 import { buildLabSeatIndex } from '@/lib/seat-index';
 import SeatCheckinDialog from '@/components/SeatCheckinDialog';
@@ -65,6 +69,7 @@ function buildDefaultRefPositions(roomWidth: number, roomHeight: number): RefPos
 
 export default function ComputerLab({ students }: Props) {
   const { t } = useLanguage();
+  const workflow = useSeatWorkflowCopy();
   const [tableCols, setTableCols] = useState(1);
   const [rowCount, setRowCount] = useState(() => getAutoRowCount(students.length, 8, 1));
   const [seatsPerSide, setSeatsPerSide] = useState(8);
@@ -115,7 +120,21 @@ export default function ComputerLab({ students }: Props) {
   const showBottom = seatSide === 'bottom' || seatSide === 'both';
   const minRowGap = dualSide ? 128 : 188;
   const rowGap = Math.max(tableGap, minRowGap);
-  const maxRows = Math.max(...assignment.map(a => a.rowIndex), -1) + 1 || rowCount;
+  const maxRows = rowCount;
+  const totalSeatsPerSide = seatsPerSide * tableCols;
+
+  // The chart always matches the current lab; people outside it count as unseated.
+  const shapeRows = (rows: ComputerLabRowAssignment[]): ComputerLabRowAssignment[] =>
+    Array.from({ length: rowCount }, (_, rowIndex) => (['top', 'bottom'] as const).map(side => {
+      const shown = side === 'top' ? showTop : showBottom;
+      const row = shown ? rows.find(item => item.rowIndex === rowIndex && item.side === side) : undefined;
+      return { rowIndex, side, students: Array.from({ length: totalSeatsPerSide }, (_, c) => row?.students?.[c] || '') };
+    })).flat();
+  const seats = useMemo(() => shapeRows(assignment), [assignment, rowCount, totalSeatsPerSide, showTop, showBottom]);
+  const updateSeats = (update: (prev: ComputerLabRowAssignment[]) => ComputerLabRowAssignment[]) => {
+    setAssignment(prev => update(shapeRows(prev)));
+    setSeated(true);
+  };
 
   const [refPositions, setRefPositions] = useState<RefPositions>(() => buildDefaultRefPositions(980, 760));
 
@@ -132,7 +151,7 @@ export default function ComputerLab({ students }: Props) {
   );
 
 
-  const zoom = useSceneZoom({ contentWidth: roomWidth, contentHeight: roomHeight });
+  const zoom = useSceneZoom({ contentWidth: roomWidth, contentHeight: roomHeight, autoFitWidth: allTableW });
   useZoomGestures({ setScale: zoom.setScale, targetRef: zoom.containerRef });
   const defaultRefPositions = useMemo(() => buildDefaultRefPositions(roomWidth, roomHeight), [roomWidth, roomHeight]);
 
@@ -168,10 +187,11 @@ export default function ComputerLab({ students }: Props) {
     refPositions,
     refVisible,
   };
+  const seatReadiness = useMemo(() => evaluateSeatCheckinReadiness(seats), [seats]);
   const { className: exportClassName, resolveQrCode, handleSessionCreated } = useSeatExportQr({
-    seatData: assignment,
+    seatData: seats,
     studentNames: students.map(s => s.name),
-    seatAssignmentReady: seated,
+    seatAssignmentReady: seatReadiness.ready,
     sceneConfig: exportSceneConfig,
     sceneType: 'computerLab',
   });
@@ -180,13 +200,12 @@ export default function ComputerLab({ students }: Props) {
   const refIconClass = 'inline-flex items-center justify-center w-5 h-5 rounded-md border border-primary/30 bg-background/80 text-[11px] leading-none';
   const refTextClass = 'text-[11px] font-medium leading-none tracking-wide';
 
-  const totalSeatsPerSide = seatsPerSide * tableCols;
   const seatKey = (row: number, side: 'top' | 'bottom', col: number) => `${row}-${side}-${col}`;
 
   // 请假池：双击座位移入，双击/拖回座位恢复（i = assignment 下标，j = 座位列）
   const [leavePool, setLeavePool] = useState<LeavePoolEntry[]>([]);
-  const assignmentRef = useRef(assignment);
-  useEffect(() => { assignmentRef.current = assignment; }, [assignment]);
+  const assignmentRef = useRef(seats);
+  useEffect(() => { assignmentRef.current = seats; }, [seats]);
 
   const labSeatLabel = (groupIdx: number, col: number) => {
     const g = assignmentRef.current[groupIdx];
@@ -198,7 +217,7 @@ export default function ComputerLab({ students }: Props) {
     const clean = (name || '').trim();
     if (!clean) return;
     const label = labSeatLabel(groupIdx, col);
-    setAssignment(prev => prev.map((g, gi) => (gi === groupIdx
+    updateSeats(prev => prev.map((g, gi) => (gi === groupIdx
       ? { ...g, students: (g.students ?? []).map((v, ci) => (ci === col ? '' : v)) }
       : g)));
     setLeavePool(prev => (prev.some(x => x.name === clean) ? prev : [...prev, { name: clean, i: groupIdx, j: col, label }]));
@@ -233,7 +252,7 @@ export default function ComputerLab({ students }: Props) {
     }
     if (!target) { toast.error('没有空位可以恢复，请先增加座位'); return; }
     const dest = target;
-    setAssignment(prev => prev.map((g, gi) => {
+    updateSeats(prev => prev.map((g, gi) => {
       if (gi !== dest.gi) return g;
       const students = [...(g.students ?? [])];
       while (students.length <= dest.ci) students.push('');
@@ -243,6 +262,20 @@ export default function ComputerLab({ students }: Props) {
     setLeavePool(prev => prev.filter(x => x.name !== entry.name));
     const backToOrigin = dest.gi === entry.i && dest.ci === entry.j;
     toast.success(backToOrigin ? `${entry.name} 已恢复原位` : `${entry.name} 原位已被占用，已安排到 ${labSeatLabel(dest.gi, dest.ci)}`);
+  };
+
+  const sides: LabSide[] = seatSide === 'both' ? ['top', 'bottom'] : [seatSide];
+  const capacityHealth = seatHealth(
+    students.map(s => s.name),
+    seats.flatMap(row => row.students.filter((_, c) => !closedSeats.has(seatKey(row.rowIndex, row.side, c)))),
+    labCapacity(rowCount, totalSeatsPerSide, sides, closedSeats),
+  );
+  const expansion = capacityHealth.shortage > 0 ? labExpansion(rowCount, totalSeatsPerSide, sides, students.length, closedSeats) : null;
+  const expandRoom = () => {
+    if (!expansion) return;
+    setAutoRowCount(false);
+    setRowCount(expansion.rows);
+    toast.success(tFormat(workflow.expanded, expansion.added));
   };
 
   const toggleSeatOpen = (row: number, side: 'top' | 'bottom', col: number) => {
@@ -346,6 +379,13 @@ export default function ComputerLab({ students }: Props) {
           else matrix[row].bottom[slot.col] = n;
         });
       });
+      // A group larger than its row continues in the next free seats.
+      const leftover = remainingNamesAfterTables(names, matrix.flatMap(row => [row.top, row.bottom]));
+      for (const slot of getSeatOrder('balanced')) {
+        if (leftover.length === 0) break;
+        const target = matrix[slot.row][slot.side];
+        if (!target[slot.col] && !closedSeats.has(seatKey(slot.row, slot.side, slot.col))) target[slot.col] = leftover.shift() ?? '';
+      }
     } else {
       const slots = getSeatOrder(mode).filter(slot => !closedSeats.has(seatKey(slot.row, slot.side, slot.col)));
       names.slice(0, slots.length).forEach((n, i) => {
@@ -374,7 +414,7 @@ export default function ComputerLab({ students }: Props) {
     dualSide,
     seatSide,
     tableGap,
-    assignment,
+    assignment: seated ? seats : assignment,
     closedSeats: Array.from(closedSeats),
     rowTransforms,
     seated,
@@ -544,8 +584,8 @@ export default function ComputerLab({ students }: Props) {
       try {
         const refDrag = refDraggingRef.current;
         if (refDrag) {
-          const dx = e.clientX - refDrag.startX;
-          const dy = e.clientY - refDrag.startY;
+          const dx = (e.clientX - refDrag.startX) / zoom.scaleRef.current;
+          const dy = (e.clientY - refDrag.startY) / zoom.scaleRef.current;
           const key = refDrag.key;
           const nx = refDrag.origX + dx;
           const ny = key === 'blackboard' ? REF_BLACKBOARD_TOP : refDrag.origY + dy;
@@ -557,8 +597,8 @@ export default function ComputerLab({ students }: Props) {
 
         const rowDrag = rowDraggingRef.current;
         if (rowDrag) {
-          const dx = e.clientX - rowDrag.startX;
-          const dy = e.clientY - rowDrag.startY;
+          const dx = (e.clientX - rowDrag.startX) / zoom.scaleRef.current;
+          const dy = (e.clientY - rowDrag.startY) / zoom.scaleRef.current;
           const row = rowDrag.row;
           if (!Number.isFinite(row) || row < 0) return;
           const nx = rowDrag.origX + dx;
@@ -662,7 +702,7 @@ export default function ComputerLab({ students }: Props) {
           const toCol = Number(tc);
           if (!Number.isFinite(toRow) || !Number.isFinite(toCol)) return;
           if (ts !== 'top' && ts !== 'bottom') return;
-          setAssignment(prev => {
+          updateSeats(prev => {
             const next = prev.map(g => ({ ...g, students: [...(g.students ?? [])] }));
             // Locate any existing seat that holds this student
             let fromGroup: typeof next[number] | undefined;
@@ -702,7 +742,7 @@ export default function ComputerLab({ students }: Props) {
             return;
           }
 
-          setAssignment(prev => {
+          updateSeats(prev => {
             try {
               const next = prev.map(group => ({ ...group, students: [...(group.students ?? [])] }));
               const [fr, fs, fc] = from.split('-');
@@ -774,18 +814,13 @@ export default function ComputerLab({ students }: Props) {
 
   return (
     <div onPointerUp={() => { setDragFrom(null); setDropTarget(null); }} onPointerCancel={() => { setDragFrom(null); setDropTarget(null); }} onMouseLeave={() => { setDragFrom(null); setDropTarget(null); }}>
+      <SeatCapacityBanner
+        health={capacityHealth}
+        {...(expansion ? { onExpand: expandRoom, expandLabel: tFormat(workflow.expandBy, expansion.added) } : {})}
+        {...(capacityHealth.shortage && !expansion ? { hint: workflow.limit } : {})}
+      />
       <SeatParametersPanel sceneLabel={t('seat.editor.scene.lab')}>
       <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
-        <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
-          {t('seat.editor.common.name')}
-          <Input
-            type="text"
-            value={recordName}
-            onChange={e => setRecordName(e.target.value)}
-            placeholder={t('seat.editor.common.namePlaceholder')}
-            className="h-8 w-full sm:w-72"
-          />
-        </label>
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           {t('seat.editor.common.rows')}
           <Input type="number" min={1} max={30} value={rowCount}
@@ -840,11 +875,70 @@ export default function ComputerLab({ students }: Props) {
             <option value="bottom">{t('seat.editor.lab.sideBottomOnly')}</option>
           </select>
         </label>
+        <Button variant="outline" onClick={() => setRefPositions(defaultRefPositions)}>
+          {t('seat.editor.common.resetReferences')}
+        </Button>
+        <Button variant="outline" onClick={resetRowTransforms}>
+          {t('seat.editor.lab.resetTablePos')}
+        </Button>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.blackboard} onChange={() => toggleRefVisible('blackboard')} className="accent-primary" /> {t('seat.editor.lab.frontBoard')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.window} onChange={() => toggleRefVisible('window')} className="accent-primary" /> {t('seat.editor.common.window')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.door} onChange={() => toggleRefVisible('door')} className="accent-primary" /> {t('seat.editor.lab.door')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refLocked} onChange={e => setRefLocked(e.target.checked)} className="accent-primary" /> {t('seat.editor.common.lockReferences')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={sceneLocked} onChange={e => setSceneLocked(e.target.checked)} className="accent-primary" data-testid="computerlab-scene-lock" /> {t('seat.editor.lab.lockScene')}
+          </label>
+        </div>
       </div>
       </SeatParametersPanel>
 
-      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-muted/20 p-3">
-        <div className="flex w-full sm:w-auto sm:min-w-[24rem] items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
+      <SeatActionBar
+        edit={<div className="flex flex-wrap gap-2">
+          <Button onClick={() => autoSeat(false)} className="gap-2">
+            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
+          </Button>
+          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
+            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (!window.confirm(t('seat.editor.common.clearConfirm'))) return;
+              const blank: typeof assignment = [];
+              for (let r = 0; r < rowCount; r++) {
+                blank.push({ rowIndex: r, side: 'top', students: Array.from({ length: totalSeatsPerSide }, () => '') });
+                blank.push({ rowIndex: r, side: 'bottom', students: Array.from({ length: totalSeatsPerSide }, () => '') });
+              }
+              setAssignment(blank);
+              setSeated(true);
+            }}
+            className="gap-2"
+            title={t('seat.editor.common.clearTitle')}
+          >
+            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
+          </Button>
+        </div>}
+        manage={<>
+        <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
+          {t('seat.editor.common.name')}
+          <Input
+            type="text"
+            value={recordName}
+            onChange={e => setRecordName(e.target.value)}
+            placeholder={t('seat.editor.common.namePlaceholder')}
+            className="h-8 w-full sm:w-72"
+          />
+        </label>
+        <div className="flex min-w-0 w-full flex-wrap items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
           <Button variant="outline" onClick={saveToHistory} className="gap-2 h-8" disabled={!seated}>
             <Save className="w-4 h-4" /> {t('seat.editor.common.saveHistory')}
           </Button>
@@ -899,31 +993,10 @@ export default function ComputerLab({ students }: Props) {
             <Trash2 className="w-4 h-4" />
           </Button>
         </div>
-        <Button variant="outline" onClick={() => setRefPositions(defaultRefPositions)}>
-          {t('seat.editor.common.resetReferences')}
-        </Button>
-        <Button variant="outline" onClick={resetRowTransforms}>
-          {t('seat.editor.lab.resetTablePos')}
-        </Button>
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.blackboard} onChange={() => toggleRefVisible('blackboard')} className="accent-primary" /> {t('seat.editor.lab.frontBoard')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.window} onChange={() => toggleRefVisible('window')} className="accent-primary" /> {t('seat.editor.common.window')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.door} onChange={() => toggleRefVisible('door')} className="accent-primary" /> {t('seat.editor.lab.door')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refLocked} onChange={e => setRefLocked(e.target.checked)} className="accent-primary" /> {t('seat.editor.common.lockReferences')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={sceneLocked} onChange={e => setSceneLocked(e.target.checked)} className="accent-primary" data-testid="computerlab-scene-lock" /> {t('seat.editor.lab.lockScene')}
-          </label>
-        </div>
-        <span className="text-xs text-muted-foreground">{tFormat(t('seat.editor.lab.capacityHint'), rowCount * totalSeatsPerSide * (dualSide ? 2 : 1), students.length)}</span>
-        {seated && (
+        </>}
+        delivery={<>
+          <SeatCheckinAction onClick={() => { if (!students.length) { toast.info(workflow.prepare); return; } setCheckinOpen(true); }} />
+          <SeatChartExport>
           <ExportButtons
             targetRef={printRef}
             filename={recordName.trim() || t('seat.editor.scene.labFile')}
@@ -931,44 +1004,14 @@ export default function ComputerLab({ students }: Props) {
             titleValue={recordName}
             onTitleChange={setRecordName}
             hideTitleInput
-            getSeatIndex={() => buildLabSeatIndex(assignment, closedSeats, { seatsPerRow: totalSeatsPerSide, showTop, showBottom }, new Map(students.map(s => [s.name, s.studentNumber])))}
+            getSeatIndex={() => buildLabSeatIndex(seats, closedSeats, { seatsPerRow: totalSeatsPerSide, showTop, showBottom }, new Map(students.map(s => [s.name, s.studentNumber])))}
             seatIndexNote={dualSide ? '第1排靠前方屏幕 · 上/下为长桌两侧 · 座号从左往右数' : '第1排靠前方屏幕 · 座号从左往右数'}
           />
-        )}
-        {seated && (
-          <Button variant="outline" onClick={() => setCheckinOpen(true)} className="gap-2">
-            <QrCode className="w-4 h-4" /> {t('seat.editor.common.checkin')}
-          </Button>
-        )}
-        <div className="flex gap-2 ml-auto">
-          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
-            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              if (!window.confirm(t('seat.editor.common.clearConfirm'))) return;
-              const blank: typeof assignment = [];
-              for (let r = 0; r < rowCount; r++) {
-                blank.push({ rowIndex: r, side: 'top', students: Array.from({ length: totalSeatsPerSide }, () => '') });
-                blank.push({ rowIndex: r, side: 'bottom', students: Array.from({ length: totalSeatsPerSide }, () => '') });
-              }
-              setAssignment(blank);
-              setSeated(true);
-            }}
-            className="gap-2"
-            title={t('seat.editor.common.clearTitle')}
-          >
-            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
-          </Button>
-          <Button onClick={() => autoSeat(false)} className="gap-2">
-            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
-          </Button>
-        </div>
-      </div>
+          </SeatChartExport>
+        </>}
+      />
 
       <div ref={printRef}>
-        {seated ? (
           <div className="space-y-2">
             <div className="flex justify-end">
               <ZoomControls scale={zoom.scale} onZoomIn={zoom.zoomIn} onZoomOut={zoom.zoomOut} onFit={zoom.fitToScreen} onReset={zoom.reset} />
@@ -1003,8 +1046,8 @@ export default function ComputerLab({ students }: Props) {
                   const transform = rowTransforms[rowIdx] || { x: 0, y: 0, rotation: 0 };
                   const rowCenterY = dualSide ? baseY + 20 : baseY + 52;
 
-                  const topGroup = assignment.find(a => a.rowIndex === rowIdx && a.side === 'top');
-                  const bottomGroup = assignment.find(a => a.rowIndex === rowIdx && a.side === 'bottom');
+                  const topGroup = seats.find(a => a.rowIndex === rowIdx && a.side === 'top');
+                  const bottomGroup = seats.find(a => a.rowIndex === rowIdx && a.side === 'bottom');
 
                   return (
                     <g
@@ -1072,30 +1115,21 @@ export default function ComputerLab({ students }: Props) {
             </div>
           </div>
         </div>
-        ) : (
-          <div className="text-center py-20 text-muted-foreground">
-            <p className="text-lg mb-2">{t('seat.editor.lab.startHint1')}</p>
-            <p className="text-sm">
-              {tFormat(t('seat.editor.lab.startHint2'), rowCount, tableCols, seatsPerSide, seatSide === 'both' ? t('seat.editor.lab.sideBoth') : seatSide === 'top' ? t('seat.editor.lab.sideTopOnly') : t('seat.editor.lab.sideBottomOnly'))}
-            </p>
-          </div>
-        )}
       </div>
 
-      {assignment.length > 0 && (
+      {(seatReadiness.ready || leavePool.length > 0) && (
         <LeavePoolPanel entries={leavePool} onRestore={restoreFromLeave} onDropName={dropToLeave} />
       )}
-      {seated && (
-        <p className="text-center text-xs text-muted-foreground mt-4">
-          {t('seat.editor.lab.dragHint')}
-        </p>
-      )}
+      <p className="text-center text-xs text-muted-foreground mt-4">
+        {t('seat.editor.lab.dragHint')}
+      </p>
       <SeatCheckinDialog
         open={checkinOpen}
         onOpenChange={setCheckinOpen}
-        seatData={assignment}
+        seatData={seats}
         studentNames={students.map(s => s.name)}
-        seatAssignmentReady={seated}
+        seatAssignmentReady={seatReadiness.ready}
+        seatAssignedCount={seatReadiness.assignedCount}
         sceneType="computerLab"
         sceneConfig={exportSceneConfig}
         className={recordName.trim()}

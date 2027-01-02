@@ -1,7 +1,9 @@
-import { useState, useRef, useEffect, useMemo, type MouseEvent as ReactMouseEvent } from 'react';
+import { SeatActionBar, SeatCapacityBanner, SeatChartExport, SeatCheckinAction, useSeatWorkflowCopy } from './SeatWorkflow';
+import { gridCapacity, seatHealth, shapeSeats } from '@/lib/seat-capacity';
+import { useState, useRef, useEffect, useMemo, useCallback, type MouseEvent as ReactMouseEvent } from 'react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { LayoutGrid, Shuffle, QrCode, Save, RotateCcw, Users, Trash2, Pencil } from 'lucide-react';
+import { LayoutGrid, Shuffle, Save, RotateCcw, Users, Trash2, Pencil } from 'lucide-react';
 import ExportButtons from '@/components/ExportButtons';
 import { buildTableSeatIndex } from '@/lib/seat-index';
 import SeatCheckinDialog from '@/components/SeatCheckinDialog';
@@ -66,6 +68,7 @@ function buildDefaultRefPositions(roomWidth: number, roomHeight: number): RefPos
 
 export default function BanquetHall({ students }: Props) {
   const { t } = useLanguage();
+  const workflow = useSeatWorkflowCopy();
   const initialTableCount = Math.max(1, Math.ceil(students.length / 10));
   const initialTableCols = Math.max(1, Math.ceil(Math.sqrt(initialTableCount)));
   const initialTableRows = Math.max(1, Math.ceil(initialTableCount / initialTableCols));
@@ -109,14 +112,22 @@ export default function BanquetHall({ students }: Props) {
   const seatDraggingRef = useRef(false);
   const restoredOnceRef = useRef(false);
 
-  const { dragFrom, dropTarget, handleDragStart, handleDragOver, handleDrop, handleDragEnd } = useRoundTableDrag(assignment, setAssignment);
+  const tableSeats = useMemo(() => Array.from({ length: tableCount }, () => seatsPerTable), [tableCount, seatsPerTable]);
+  // The chart always matches the current hall; people outside it count as unseated.
+  const seats = useMemo(() => shapeSeats(assignment, tableSeats), [assignment, tableSeats]);
+  const updateSeats = useCallback((update: React.SetStateAction<string[][]>) => setAssignment(prev => {
+    const current = shapeSeats(prev, tableSeats);
+    return typeof update === 'function' ? update(current) : update;
+  }), [tableSeats]);
+
+  const { dragFrom, dropTarget, handleDragStart, handleDragOver, handleDrop, handleDragEnd } = useRoundTableDrag(seats, updateSeats);
 
   const seatKey = (tableIndex: number, seatIndex: number) => `${tableIndex}-${seatIndex}`;
 
   // 请假池：双击座位移入，双击/拖回座位恢复
   const { leavePool, moveToLeave, restore: restoreFromLeave, dropName: dropToLeave } = useGridLeavePool({
-    assignment,
-    setAssignment,
+    assignment: seats,
+    setAssignment: updateSeats,
     isClosed: (i, j) => closedSeats.has(seatKey(i, j)),
     labelOf: (i, j) => `${i + 1}桌${j + 1}号`,
   });
@@ -182,9 +193,13 @@ export default function BanquetHall({ students }: Props) {
   const hasTStage = refVisible.podium;
   const splitIndex = Math.ceil(tableCols / 2);
 
-  const roomWidth = Math.max(980, tableCols * 180 + Math.max(0, tableCols - 1) * tableGap + 260);
+  // With an odd number of columns the left side holds one more column than the
+  // right; shift the tables so the aisle stays under the centered T-stage runway.
+  const stageShift = hasTStage && tableCols > 1 && tableCols % 2 === 1 ? (tableCellSize + tableGap) / 2 : 0;
+
+  const roomWidth = Math.max(980, tableCols * 180 + Math.max(0, tableCols - 1) * tableGap + 260 + stageShift * 2);
   const roomHeight = Math.max(720, tableRows * 180 + Math.max(0, tableRows - 1) * tableGap + 280);
-  const zoom = useSceneZoom({ contentWidth: roomWidth, contentHeight: roomHeight });
+  const zoom = useSceneZoom({ contentWidth: roomWidth, contentHeight: roomHeight, autoFitWidth: roomWidth });
   useZoomGestures({ setScale: zoom.setScale, targetRef: zoom.containerRef });
 
   const tStageTopWidth = Math.max(320, Math.min(roomWidth * 0.56, tableCols * 180));
@@ -203,10 +218,10 @@ export default function BanquetHall({ students }: Props) {
     frontDoor: refVisible.frontDoor ? refPositions.frontDoor : null,
     backDoor: refVisible.backDoor ? refPositions.backDoor : null,
   };
-  const seatReadiness = useMemo(() => evaluateSeatCheckinReadiness(assignment), [assignment]);
+  const seatReadiness = useMemo(() => evaluateSeatCheckinReadiness(seats), [seats]);
   const seatAssignmentReady = seatReadiness.ready;
   const { className: exportClassName, resolveQrCode, handleSessionCreated } = useSeatExportQr({
-    seatData: assignment,
+    seatData: seats,
     studentNames: students.map(s => s.name),
     seatAssignmentReady,
     sceneConfig: exportSceneConfig,
@@ -225,7 +240,7 @@ export default function BanquetHall({ students }: Props) {
     groupCount,
     mode,
     tableGap,
-    assignment,
+    assignment: assignment.length > 0 ? seats : assignment,
     closedSeats: Array.from(closedSeats),
     reservedTables: Array.from(reservedTables),
     updatedAt: new Date().toISOString(),
@@ -611,14 +626,29 @@ export default function BanquetHall({ students }: Props) {
     setTableRows(Math.max(1, Math.ceil(requiredTableCount / tableCols)));
   }, [students.length, seatsPerTable, tableCols, tableCount]);
 
+  // Adding tables keeps the ones already dragged into place.
   useEffect(() => {
-    setTablePositions(Array.from({ length: tableCount }, () => ({ x: 0, y: 0 })));
+    setTablePositions(prev => Array.from({ length: tableCount }, (_, i) => prev[i] ?? { x: 0, y: 0 }));
   }, [tableCount]);
 
   useEffect(() => {
     if (!hasTStage) return;
-    setTablePositions(Array.from({ length: tableCount }, () => ({ x: 0, y: 0 })));
-  }, [hasTStage, tableCount]);
+    setTablePositions(prev => prev.map(() => ({ x: 0, y: 0 })));
+  }, [hasTStage]);
+
+  const capacityHealth = seatHealth(
+    students.map(s => s.name),
+    seats.flatMap((table, i) => (reservedTables.has(i) ? [] : table.filter((_, c) => !closedSeats.has(seatKey(i, c))))),
+    gridCapacity(tableSeats, closedSeats, reservedTables),
+  );
+  const extraTables = Math.ceil(capacityHealth.shortage / seatsPerTable);
+  const expansion = extraTables > 0 ? { added: extraTables * seatsPerTable } : null;
+  const expandRoom = () => {
+    if (!expansion) return;
+    setTableCount(tableCount + extraTables);
+    setTableRows(Math.ceil((tableCount + extraTables) / tableCols));
+    toast.success(tFormat(workflow.expanded, expansion.added));
+  };
 
   useEffect(() => {
     setRefPositions(defaultRefPositions);
@@ -688,8 +718,8 @@ export default function BanquetHall({ students }: Props) {
     const handleMouseMove = (e: MouseEvent) => {
       const tableDrag = draggingRef.current;
       if (tableDrag) {
-        const dx = e.clientX - tableDrag.startX;
-        const dy = e.clientY - tableDrag.startY;
+        const dx = (e.clientX - tableDrag.startX) / zoom.scaleRef.current;
+        const dy = (e.clientY - tableDrag.startY) / zoom.scaleRef.current;
         const nextX = hasTStage ? 0 : tableDrag.origX + dx;
         const nextY = tableDrag.origY + dy;
         const idx = tableDrag.index;
@@ -704,8 +734,8 @@ export default function BanquetHall({ students }: Props) {
 
       const refDrag = refDraggingRef.current;
       if (refDrag) {
-        const dx = e.clientX - refDrag.startX;
-        const dy = e.clientY - refDrag.startY;
+        const dx = (e.clientX - refDrag.startX) / zoom.scaleRef.current;
+        const dy = (e.clientY - refDrag.startY) / zoom.scaleRef.current;
         const key = refDrag.key;
         const nx = refDrag.origX + dx;
         const ny = refDrag.origY + dy;
@@ -831,7 +861,7 @@ export default function BanquetHall({ students }: Props) {
                   if (!dropped) return;
                   e.preventDefault();
                   e.stopPropagation();
-                  setAssignment(prev => applyStudentDropToGrid(prev, dropped, tableIndex, i));
+                  updateSeats(prev => applyStudentDropToGrid(prev, dropped, tableIndex, i));
                 }}
                 onMouseDown={name && !isClosed ? (e) => {
                   if (isReservedTable) return;
@@ -910,18 +940,13 @@ export default function BanquetHall({ students }: Props) {
         seatDraggingRef.current = false;
       }}
     >
+      <SeatCapacityBanner
+        health={capacityHealth}
+        {...(expansion ? { onExpand: expandRoom, expandLabel: tFormat(workflow.expandBy, expansion.added) } : {})}
+        {...(capacityHealth.shortage && !expansion ? { hint: workflow.limit } : {})}
+      />
       <SeatParametersPanel sceneLabel={t('seat.editor.scene.banquet')}>
       <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
-        <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
-          {t('seat.editor.common.name')}
-          <Input
-            type="text"
-            value={recordName}
-            onChange={e => setRecordName(e.target.value)}
-            placeholder={t('seat.editor.common.namePlaceholder')}
-            className="h-8 w-full sm:w-72"
-          />
-        </label>
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           {t('seat.editor.common.perTable')}
           <Input type="number" min={6} max={20} value={seatsPerTable}
@@ -977,11 +1002,77 @@ export default function BanquetHall({ students }: Props) {
           />
           {t('seat.editor.common.orgColor')}
         </label>
+
+        <Button variant="outline" onClick={() => setRefPositions(defaultRefPositions)}>
+          {t('seat.editor.banquet.resetMarkers')}
+        </Button>
+        <TitleRankConfigDialog
+          value={titleRankRuleText}
+          sceneLabel={t('seat.editor.scene.banquet')}
+          onSave={next => {
+            const saved = saveTitleRankRuleText(next, 'banquet');
+            setTitleRankRuleText(saved);
+          }}
+        />
+
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.screen} onChange={() => toggleRefVisible('screen')} className="accent-primary" /> {t('seat.editor.banquet.screen')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.podium} onChange={() => toggleRefVisible('podium')} className="accent-primary" /> {t('seat.editor.banquet.tStage')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.window} onChange={() => toggleRefVisible('window')} className="accent-primary" /> {t('seat.editor.common.window')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.frontDoor} onChange={() => toggleRefVisible('frontDoor')} className="accent-primary" /> {t('seat.editor.common.frontDoor')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.backDoor} onChange={() => toggleRefVisible('backDoor')} className="accent-primary" /> {t('seat.editor.common.backDoor')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refLocked} onChange={e => setRefLocked(e.target.checked)} className="accent-primary" /> {t('seat.editor.banquet.lockMarkers')}
+          </label>
+        </div>
       </div>
       </SeatParametersPanel>
 
-      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-muted/20 p-3">
-        <div className="flex w-full sm:w-auto sm:min-w-[24rem] items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
+      <SeatActionBar
+        edit={<div className="flex flex-wrap gap-2">
+          <Button onClick={() => autoSeat(false)} className="gap-2">
+            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
+          </Button>
+          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
+            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (!window.confirm(t('seat.editor.common.clearConfirm'))) return;
+              setAssignment(Array.from({ length: tableCount }, () => Array.from({ length: seatsPerTable }, () => '')));
+            }}
+            className="gap-2"
+            title={t('seat.editor.common.clearTitle')}
+          >
+            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
+          </Button>
+          <Button variant="outline" onClick={seatByLastGroups} className="gap-2">
+            <Users className="w-4 h-4" /> {t('seat.editor.banquet.byGroupArrange')}
+          </Button>
+        </div>}
+        manage={<>
+        <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
+          {t('seat.editor.common.name')}
+          <Input
+            type="text"
+            value={recordName}
+            onChange={e => setRecordName(e.target.value)}
+            placeholder={t('seat.editor.common.namePlaceholder')}
+            className="h-8 w-full sm:w-72"
+          />
+        </label>
+        <div className="flex min-w-0 w-full flex-wrap items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
           <Button variant="outline" onClick={saveToHistory} className="gap-2 h-8" disabled={assignment.length === 0}>
             <Save className="w-4 h-4" /> {t('seat.editor.common.saveHistory')}
           </Button>
@@ -1036,48 +1127,10 @@ export default function BanquetHall({ students }: Props) {
             <Trash2 className="w-4 h-4" />
           </Button>
         </div>
-        <Button variant="outline" onClick={seatByLastGroups} className="gap-2">
-          <Users className="w-4 h-4" /> {t('seat.editor.banquet.byGroupArrange')}
-        </Button>
-
-        <Button variant="outline" onClick={() => setRefPositions(defaultRefPositions)}>
-          {t('seat.editor.banquet.resetMarkers')}
-        </Button>
-        <TitleRankConfigDialog
-          value={titleRankRuleText}
-          sceneLabel={t('seat.editor.scene.banquet')}
-          onSave={next => {
-            const saved = saveTitleRankRuleText(next, 'banquet');
-            setTitleRankRuleText(saved);
-          }}
-        />
-
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.screen} onChange={() => toggleRefVisible('screen')} className="accent-primary" /> {t('seat.editor.banquet.screen')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.podium} onChange={() => toggleRefVisible('podium')} className="accent-primary" /> {t('seat.editor.banquet.tStage')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.window} onChange={() => toggleRefVisible('window')} className="accent-primary" /> {t('seat.editor.common.window')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.frontDoor} onChange={() => toggleRefVisible('frontDoor')} className="accent-primary" /> {t('seat.editor.common.frontDoor')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.backDoor} onChange={() => toggleRefVisible('backDoor')} className="accent-primary" /> {t('seat.editor.common.backDoor')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refLocked} onChange={e => setRefLocked(e.target.checked)} className="accent-primary" /> {t('seat.editor.banquet.lockMarkers')}
-          </label>
-        </div>
-
-        <span className="text-xs text-muted-foreground">
-          {tFormat(t('seat.editor.smart.capacityHint'), seatsPerTable * tableCount, students.length)}
-        </span>
-
-        {assignment.length > 0 && (
+        </>}
+        delivery={<>
+          <SeatCheckinAction onClick={() => { if (!students.length) { toast.info(workflow.prepare); return; } setCheckinOpen(true); }} />
+          <SeatChartExport>
           <ExportButtons
             targetRef={printRef}
             filename={recordName.trim() || t('seat.editor.scene.banquetFile')}
@@ -1085,39 +1138,15 @@ export default function BanquetHall({ students }: Props) {
             titleValue={recordName}
             onTitleChange={setRecordName}
             hideTitleInput
-            getSeatIndex={() => buildTableSeatIndex(assignment, closedSeats, i => `T${i + 1}桌`, new Map(students.map(s => [s.name, s.studentNumber])))}
+            getSeatIndex={() => buildTableSeatIndex(seats, closedSeats, i => `T${i + 1}桌`, new Map(students.map(s => [s.name, s.studentNumber])))}
             seatIndexNote="桌号与座位图 T1、T2… 对应"
           />
-        )}
-        {assignment.length > 0 && (
-          <Button variant="outline" onClick={() => setCheckinOpen(true)} className="gap-2">
-            <QrCode className="w-4 h-4" /> {t('seat.editor.common.checkin')}
-          </Button>
-        )}
-        <div className="flex gap-2 ml-auto">
-          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
-            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              if (!window.confirm(t('seat.editor.common.clearConfirm'))) return;
-              setAssignment(Array.from({ length: tableCount }, () => Array.from({ length: seatsPerTable }, () => '')));
-            }}
-            className="gap-2"
-            title={t('seat.editor.common.clearTitle')}
-          >
-            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
-          </Button>
-          <Button onClick={() => autoSeat(false)} className="gap-2">
-            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
-          </Button>
-        </div>
-      </div>
+          </SeatChartExport>
+        </>}
+      />
 
       <div ref={printRef}>
 
-        {assignment.length > 0 ? (
           <div className="space-y-2">
             <div className="flex justify-end">
               <ZoomControls scale={zoom.scale} onZoomIn={zoom.zoomIn} onZoomOut={zoom.zoomOut} onFit={zoom.fitToScreen} onReset={zoom.reset} />
@@ -1187,9 +1216,10 @@ export default function BanquetHall({ students }: Props) {
                       : `repeat(${tableCols}, ${tableCellSize}px)`,
                     columnGap: `${tableGap}px`,
                     rowGap: `${tableGap}px`,
+                    ...(stageShift ? { transform: `translateX(-${stageShift}px)` } : {}),
                   }}
                 >
-                  {assignment.map((people, i) => {
+                  {seats.map((people, i) => {
                     const col = i % tableCols;
                     const row = Math.floor(i / tableCols);
                     const visualCol = hasTStage && tableCols > 1 && col >= splitIndex ? col + 2 : col + 1;
@@ -1205,26 +1235,18 @@ export default function BanquetHall({ students }: Props) {
             </div>
           </div>
         </div>
-        ) : (
-          <div className="text-center py-20 text-muted-foreground">
-            <p className="text-lg mb-2">{t('seat.editor.banquet.startHint1')}</p>
-            <p className="text-sm">{t('seat.editor.banquet.startHint2')}</p>
-          </div>
-        )}
       </div>
 
-      {assignment.length > 0 && (
+      {(seatAssignmentReady || leavePool.length > 0) && (
         <LeavePoolPanel entries={leavePool} onRestore={restoreFromLeave} onDropName={dropToLeave} />
       )}
-      {assignment.length > 0 && (
-        <p className="text-center text-xs text-muted-foreground mt-4">
-          {t('seat.editor.banquet.dragHint')}
-        </p>
-      )}
+      <p className="text-center text-xs text-muted-foreground mt-4">
+        {t('seat.editor.banquet.dragHint')}
+      </p>
       <SeatCheckinDialog
         open={checkinOpen}
         onOpenChange={setCheckinOpen}
-        seatData={assignment}
+        seatData={seats}
         studentNames={students.map(s => s.name)}
         seatAssignmentReady={seatAssignmentReady}
         seatAssignedCount={seatReadiness.assignedCount}

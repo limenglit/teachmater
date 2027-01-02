@@ -1,7 +1,11 @@
+import { SeatActionBar, SeatCapacityBanner, SeatChartExport, SeatCheckinAction, useSeatWorkflowCopy } from './SeatWorkflow';
+import { artExpansion, artRingSeats, seatHealth } from '@/lib/seat-capacity';
+import ZoomScene from './ZoomScene';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Shuffle, LayoutGrid, Palette, QrCode, Orbit, Move, UserRound } from 'lucide-react';
+import { Shuffle, LayoutGrid, Orbit, Move, Trash2, UserRound } from 'lucide-react';
+import { toast } from 'sonner';
 import ExportButtons from '@/components/ExportButtons';
 import SeatCheckinDialog from '@/components/SeatCheckinDialog';
 
@@ -83,13 +87,6 @@ const angularDistance = (a: number, b: number) => {
   return diff > Math.PI ? Math.PI * 2 - diff : diff;
 };
 
-const buildSeatCounts = (layoutMode: LayoutMode, ringCount: number, innerRingSeats: number, ringGrowth: number) => {
-  return Array.from({ length: ringCount }, (_, ring) => {
-    if (layoutMode === 'concentric') return innerRingSeats;
-    return innerRingSeats + ring * ringGrowth;
-  });
-};
-
 const getOffsets = (layoutMode: LayoutMode, seatCounts: number[], optimizeView: boolean) => {
   const offsets = seatCounts.map((count, ring) => {
     if (layoutMode === 'concentric') return ring % 2 === 0 ? 0 : Math.PI / Math.max(1, count);
@@ -149,6 +146,7 @@ const resolveSeatCollisions = (
   fixed: Set<string>,
   model: Point,
   stillLife: Point,
+  edgeY: number,
 ) => {
   const keys = Object.keys(input);
   const output: Record<string, Point> = {};
@@ -205,7 +203,7 @@ const resolveSeatCollisions = (
       repelFromCenterZone(p, model, CENTER_SAFE_RADIUS + 24);
       repelFromCenterZone(p, stillLife, CENTER_SAFE_RADIUS + 24);
       p.x = clamp(p.x, 14 + SEAT_W / 2, CANVAS_W - 14 - SEAT_W / 2);
-      p.y = clamp(p.y, 14 + SEAT_H / 2, CANVAS_H - 14 - SEAT_H / 2);
+      p.y = clamp(p.y, 14 + SEAT_H / 2 - edgeY, CANVAS_H + edgeY - 14 - SEAT_H / 2);
     }
 
     if (!moved) break;
@@ -216,6 +214,7 @@ const resolveSeatCollisions = (
 
 export default function ArtStudio({ students }: Props) {
   const { t } = useLanguage();
+  const workflow = useSeatWorkflowCopy();
   const canvasRef = useRef<HTMLDivElement>(null);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('radial');
   const [ringCount, setRingCount] = useState(3);
@@ -249,7 +248,7 @@ export default function ArtStudio({ students }: Props) {
   const printRef = useRef<HTMLDivElement>(null);
 
   const seatsPerRing = useMemo(
-    () => buildSeatCounts(layoutMode, ringCount, innerRingSeats, ringGrowth),
+    () => artRingSeats(layoutMode === 'concentric', ringCount, innerRingSeats, ringGrowth),
     [innerRingSeats, layoutMode, ringCount, ringGrowth],
   );
 
@@ -259,6 +258,11 @@ export default function ArtStudio({ students }: Props) {
   );
 
   const ringRadii = useMemo(() => buildRadii(seatsPerRing), [seatsPerRing]);
+
+  // Four or more rings are taller than the default room: grow it evenly above and
+  // below instead of squeezing outer seats against the edge.
+  const edgeY = Math.max(0, Math.ceil((ringRadii[ringRadii.length - 1] ?? 0) + SEAT_H / 2 + 24 - CANVAS_H / 2));
+  const canvasHeight = CANVAS_H + edgeY * 2;
 
   const totalCapacity = useMemo(() => seatsPerRing.reduce((sum, item) => sum + item, 0), [seatsPerRing]);
 
@@ -333,6 +337,7 @@ export default function ArtStudio({ students }: Props) {
     setAssignment(prev => ensureAssignmentShape(prev));
   }, [ensureAssignmentShape]);
 
+  const resetPositionsRef = useRef(false);
   const regeneratePositions = useCallback((forceReset = false) => {
     setSeatPositions(prev => {
       const base: Record<string, Point> = {};
@@ -341,12 +346,13 @@ export default function ArtStudio({ students }: Props) {
         base[node.key] = inherited ? { ...inherited } : { x: node.x, y: node.y };
       }
       const fixed = forceReset ? new Set<string>() : new Set(Object.keys(prev));
-      return resolveSeatCollisions(base, fixed, platforms.model, platforms.stillLife);
+      return resolveSeatCollisions(base, fixed, platforms.model, platforms.stillLife, edgeY);
     });
-  }, [platforms.model, platforms.stillLife, seatNodes]);
+  }, [edgeY, platforms.model, platforms.stillLife, seatNodes]);
 
   useEffect(() => {
-    regeneratePositions(false);
+    regeneratePositions(resetPositionsRef.current);
+    resetPositionsRef.current = false;
   }, [regeneratePositions]);
 
   const autoSeat = (shuffle = false) => {
@@ -428,11 +434,12 @@ export default function ArtStudio({ students }: Props) {
   const toCanvasPoint = useCallback((clientX: number, clientY: number) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return null;
+    const scale = rect.width / CANVAS_W || 1;
     return {
-      x: clamp(clientX - rect.left, 0, CANVAS_W),
-      y: clamp(clientY - rect.top, 0, CANVAS_H),
+      x: clamp((clientX - rect.left) / scale, 0, CANVAS_W),
+      y: clamp((clientY - rect.top) / scale, 0, canvasHeight),
     };
-  }, []);
+  }, [canvasHeight]);
 
   useEffect(() => {
     if (!dragging) return;
@@ -446,7 +453,7 @@ export default function ArtStudio({ students }: Props) {
           const next = { ...prev };
           next[dragging.key] = {
             x: clamp(point.x, 14 + SEAT_W / 2, CANVAS_W - 14 - SEAT_W / 2),
-            y: clamp(point.y, 14 + SEAT_H / 2, CANVAS_H - 14 - SEAT_H / 2),
+            y: clamp(point.y, 14 + SEAT_H / 2, canvasHeight - 14 - SEAT_H / 2) - edgeY,
           };
           return next;
         });
@@ -458,7 +465,7 @@ export default function ArtStudio({ students }: Props) {
           const next = { ...prev };
           next[dragging.key as 'window' | 'door'] = {
             x: clamp(point.x, 32, CANVAS_W - 32),
-            y: clamp(point.y, 18, CANVAS_H - 24),
+            y: clamp(point.y, 18, canvasHeight - 24),
           };
           return next;
         });
@@ -469,7 +476,7 @@ export default function ArtStudio({ students }: Props) {
         const next = { ...prev };
         next[dragging.key as 'model' | 'stillLife'] = {
           x: clamp(point.x, 70, CANVAS_W - 70),
-          y: clamp(point.y, 70, CANVAS_H - 70),
+          y: clamp(point.y, 70, canvasHeight - 70) - edgeY,
         };
         return next;
       });
@@ -477,28 +484,41 @@ export default function ArtStudio({ students }: Props) {
 
     const onPointerUp = () => {
       if (dragging.kind === 'seat') {
-        setSeatPositions(prev => resolveSeatCollisions(prev, new Set([dragging.key]), platforms.model, platforms.stillLife));
+        setSeatPositions(prev => resolveSeatCollisions(prev, new Set([dragging.key]), platforms.model, platforms.stillLife, edgeY));
       }
       setDragging(null);
     };
 
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
 
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
     };
-  }, [dragging, platforms.model, platforms.stillLife, toCanvasPoint]);
+  }, [canvasHeight, dragging, edgeY, platforms.model, platforms.stillLife, toCanvasPoint]);
 
   const seatData = assignment.length > 0
     ? assignment
     : ensureAssignmentShape([]);
   const seatReadiness = useMemo(() => evaluateSeatCheckinReadiness(seatData), [seatData]);
   const seatAssignmentReady = seatReadiness.ready;
+  const capacityHealth = seatHealth(students.map(s => s.name), seatData.flat(), totalCapacity);
+  const expansion = capacityHealth.shortage > 0
+    ? artExpansion(layoutMode === 'concentric', ringCount, innerRingSeats, ringGrowth, students.length)
+    : null;
+  const expandRoom = () => {
+    if (!expansion) return;
+    // Ring and seat numbers never change; only enlarged rings need respacing.
+    resetPositionsRef.current = expansion.resized;
+    setRingCount(expansion.rings);
+    setInnerRingSeats(expansion.inner);
+    setRingGrowth(expansion.growth);
+    toast.success(tFormat(workflow.expanded, expansion.added));
+  };
 
-
-  const layoutName = layoutMode === 'radial' ? t('seat.editor.art.layoutRadial') : t('seat.editor.art.layoutConcentric');
 
   const resolveSeatPoint = (key: string, fallbackX: number, fallbackY: number) => {
     const p = seatPositions[key];
@@ -506,40 +526,12 @@ export default function ArtStudio({ students }: Props) {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-        <div className="relative group w-fit">
-          <h2 className="text-lg sm:text-xl font-semibold text-foreground flex items-center gap-2">
-            <Palette className="w-5 h-5 text-primary" /> {t('seat.editor.art.title')}
-          </h2>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-1">{tFormat(t('seat.editor.art.subtitle'), layoutName)}</p>
-          <div className="pointer-events-none absolute left-0 top-full z-20 mt-2 hidden w-[min(92vw,620px)] rounded-lg border border-border bg-background/95 px-3 py-2 text-xs text-muted-foreground shadow-md group-hover:block">
-            <p>{tFormat(t('seat.editor.art.capacityInfo'), totalCapacity, students.length)}</p>
-            <p className="mt-1">{tFormat(t('seat.editor.art.parsedHint'), parsedStats.heightKnown, students.length, parsedStats.gradeKnown, students.length)}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={() => autoSeat(false)}>
-            <LayoutGrid className="w-3.5 h-3.5" /> {t('seat.editor.common.autoSeat')}
-          </Button>
-          <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={() => autoSeat(true)}>
-            <Shuffle className="w-3.5 h-3.5" /> {t('seat.editor.common.randomSeat')}
-          </Button>
-          <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={() => { if (window.confirm(t('seat.editor.common.clearConfirm'))) clearAll(); }}>
-            {t('seat.editor.common.clear')}
-          </Button>
-          <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={() => regeneratePositions(true)}>
-            <Orbit className="w-3.5 h-3.5" /> {t('seat.editor.art.viewOpt')}
-          </Button>
-          <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={() => setShowPeripheralZones(prev => !prev)}>
-            {showPeripheralZones ? t('seat.editor.banquet.hidePeriphery') : t('seat.editor.banquet.showPeriphery')}
-          </Button>
-          <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={() => setCheckinOpen(true)}>
-            <QrCode className="w-3.5 h-3.5" /> {t('seat.editor.common.checkin')}
-          </Button>
-          <ExportButtons targetRef={printRef as React.RefObject<HTMLElement>} filename={t('seat.editor.art.fileName')} hideTitleInput={false} titleValue={recordName} onTitleChange={setRecordName} />
-        </div>
-      </div>
+    <div>
+      <SeatCapacityBanner
+        health={capacityHealth}
+        {...(expansion ? { onExpand: expandRoom, expandLabel: tFormat(workflow.expandBy, expansion.added) } : {})}
+        {...(capacityHealth.shortage && !expansion ? { hint: workflow.limit } : {})}
+      />
 
       <SeatParametersPanel sceneLabel={t('seat.editor.art.title')}>
       <div className="rounded-xl border border-border p-3 sm:p-4 bg-card/70 space-y-3">
@@ -596,10 +588,45 @@ export default function ArtStudio({ students }: Props) {
             {t('seat.editor.art.enableOcclusion')}
           </label>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-muted-foreground">{t('seat.editor.art.refPos')}</span>
+          <Button variant="outline" size="sm" className="h-7 px-2" onClick={swapMarkerSides}>{t('seat.editor.art.swapLR')}</Button>
+          <Button variant="outline" size="sm" className="h-7 px-2" onClick={resetMarkers}>{t('seat.editor.art.reset')}</Button>
+          <Button variant="outline" size="sm" className="h-7 px-2" onClick={() => setShowPeripheralZones(prev => !prev)}>
+            {showPeripheralZones ? t('seat.editor.banquet.hidePeriphery') : t('seat.editor.banquet.showPeriphery')}
+          </Button>
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">{tFormat(t('seat.editor.art.parsedHint'), parsedStats.heightKnown, students.length, parsedStats.gradeKnown, students.length)}</p>
       </div>
       </SeatParametersPanel>
 
-      <div ref={printRef} className="rounded-2xl border border-border bg-background p-3 sm:p-5">
+      <SeatActionBar
+        edit={<div className="flex flex-wrap gap-2">
+          <Button onClick={() => autoSeat(false)} className="gap-2">
+            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
+          </Button>
+          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
+            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
+          </Button>
+          <Button variant="outline" className="gap-2" title={t('seat.editor.common.clearTitle')} onClick={() => { if (window.confirm(t('seat.editor.common.clearConfirm'))) clearAll(); }}>
+            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
+          </Button>
+          <Button variant="outline" className="gap-2" onClick={() => regeneratePositions(true)}>
+            <Orbit className="w-4 h-4" /> {t('seat.editor.art.viewOpt')}
+          </Button>
+        </div>}
+        delivery={<>
+          <SeatCheckinAction onClick={() => { if (!students.length) { toast.info(workflow.prepare); return; } setCheckinOpen(true); }} />
+          <SeatChartExport>
+            <ExportButtons targetRef={printRef} filename={t('seat.editor.art.fileName')} titleValue={recordName} onTitleChange={setRecordName} />
+          </SeatChartExport>
+        </>}
+      />
+
+      <div ref={printRef}>
+        <ZoomScene>
+        <div className="rounded-xl border border-border bg-card/40 p-4" style={{ width: CANVAS_W + 34 }}>
         {showPeripheralZones && (
         <div className="grid grid-cols-12 gap-2 text-xs mb-3">
           <div className="col-span-4 rounded-lg border border-border bg-muted/40 p-2">
@@ -617,17 +644,11 @@ export default function ArtStudio({ students }: Props) {
         </div>
         )}
 
-        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-muted-foreground">{t('seat.editor.art.refPos')}</span>
-          <Button variant="outline" size="sm" className="h-7 px-2" onClick={swapMarkerSides}>{t('seat.editor.art.swapLR')}</Button>
-          <Button variant="outline" size="sm" className="h-7 px-2" onClick={resetMarkers}>{t('seat.editor.art.reset')}</Button>
-        </div>
-
-        <div ref={canvasRef} className="relative rounded-xl border border-border bg-[linear-gradient(180deg,rgba(250,250,245,0.95)_0%,rgba(245,247,250,0.92)_100%)] overflow-hidden mx-auto" style={{ width: `${CANVAS_W}px`, height: `${CANVAS_H}px` }}>
+        <div ref={canvasRef} className="relative rounded-xl border border-border bg-[linear-gradient(180deg,rgba(250,250,245,0.95)_0%,rgba(245,247,250,0.92)_100%)] overflow-hidden mx-auto" style={{ width: `${CANVAS_W}px`, height: `${canvasHeight}px` }}>
           <div className="absolute left-3 top-3 rounded-md bg-primary/10 border border-primary/20 px-2 py-1 text-xs text-primary font-medium">{t('seat.editor.art.areaCenter')}</div>
 
           <div
-            className="absolute inline-flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-100/90 px-2 py-1 text-[11px] text-sky-800 font-medium shadow-xs cursor-grab active:cursor-grabbing select-none"
+            className="absolute inline-flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-100/90 px-2 py-1 text-[11px] text-sky-800 font-medium shadow-xs cursor-grab active:cursor-grabbing select-none touch-none"
             style={{ left: markers.window.x - 26, top: markers.window.y - 12 }}
             onPointerDown={e => { e.preventDefault(); setDragging({ kind: 'marker', key: 'window' }); }}
             title={t('seat.editor.art.dragMoveWindow')}
@@ -637,7 +658,7 @@ export default function ArtStudio({ students }: Props) {
           </div>
 
           <div
-            className="absolute inline-flex items-center gap-1 rounded-md border border-amber-600/35 bg-amber-100/90 px-2 py-1 text-[11px] text-amber-800 font-medium shadow-xs cursor-grab active:cursor-grabbing select-none"
+            className="absolute inline-flex items-center gap-1 rounded-md border border-amber-600/35 bg-amber-100/90 px-2 py-1 text-[11px] text-amber-800 font-medium shadow-xs cursor-grab active:cursor-grabbing select-none touch-none"
             style={{ left: markers.door.x - 26, top: markers.door.y - 12 }}
             onPointerDown={e => { e.preventDefault(); setDragging({ kind: 'marker', key: 'door' }); }}
             title={t('seat.editor.art.dragMoveDoor')}
@@ -656,8 +677,8 @@ export default function ArtStudio({ students }: Props) {
           </div>
 
           <div
-            className="absolute w-24 h-24 rounded-full border-2 border-primary/50 bg-primary/10 flex items-center justify-center text-xs font-semibold text-primary shadow-xs cursor-grab active:cursor-grabbing select-none"
-            style={{ left: platforms.model.x - 48, top: platforms.model.y - 48 }}
+            className="absolute w-24 h-24 rounded-full border-2 border-primary/50 bg-primary/10 flex items-center justify-center text-xs font-semibold text-primary shadow-xs cursor-grab active:cursor-grabbing select-none touch-none"
+            style={{ left: platforms.model.x - 48, top: platforms.model.y - 48 + edgeY }}
             onPointerDown={e => { e.preventDefault(); setDragging({ kind: 'platform', key: 'model' }); }}
             title={t('seat.editor.art.dragMoveModel')}
           >
@@ -665,8 +686,8 @@ export default function ArtStudio({ students }: Props) {
           </div>
 
           <div
-            className="absolute w-20 h-20 rounded-full border-2 border-amber-500/50 bg-amber-100/70 flex items-center justify-center text-[11px] font-semibold text-amber-700 shadow-xs cursor-grab active:cursor-grabbing select-none"
-            style={{ left: platforms.stillLife.x - 40, top: platforms.stillLife.y - 40 }}
+            className="absolute w-20 h-20 rounded-full border-2 border-amber-500/50 bg-amber-100/70 flex items-center justify-center text-[11px] font-semibold text-amber-700 shadow-xs cursor-grab active:cursor-grabbing select-none touch-none"
+            style={{ left: platforms.stillLife.x - 40, top: platforms.stillLife.y - 40 + edgeY }}
             onPointerDown={e => { e.preventDefault(); setDragging({ kind: 'platform', key: 'stillLife' }); }}
             title={t('seat.editor.art.dragMoveStill')}
           >
@@ -681,8 +702,8 @@ export default function ArtStudio({ students }: Props) {
             return (
               <div
                 key={`seat-${node.key}`}
-                className={`absolute rounded-md border text-[10px] flex items-center justify-center px-1 text-center leading-tight cursor-grab active:cursor-grabbing select-none ${name ? 'bg-white border-primary/40 text-foreground shadow-xs' : 'bg-muted/60 border-border text-muted-foreground'}`}
-                style={{ left: pos.x - SEAT_W / 2, top: pos.y - SEAT_H / 2, width: `${SEAT_W}px`, height: `${SEAT_H}px` }}
+                className={`absolute rounded-md border text-[10px] flex items-center justify-center px-0.5 text-center leading-tight cursor-grab active:cursor-grabbing select-none touch-none ${name ? 'bg-white border-primary/40 text-foreground shadow-xs' : 'bg-muted/60 border-border text-muted-foreground'}`}
+                style={{ left: pos.x - SEAT_W / 2, top: pos.y - SEAT_H / 2 + edgeY, width: `${SEAT_W}px`, height: `${SEAT_H}px` }}
                 onPointerDown={e => { e.preventDefault(); setDragging({ kind: 'seat', key: node.key }); }}
                 onDragOver={(e) => acceptStudentDragOver(e, { occupant: name })}
                 onDragLeave={handleStudentDragLeave}
@@ -734,10 +755,14 @@ export default function ArtStudio({ students }: Props) {
         </div>
         )}
 
-        <LeavePoolPanel entries={leavePool} onRestore={restoreFromLeave} onDropName={dropToLeave} />
-
-        <p className="mt-3 text-xs text-muted-foreground">{t('seat.editor.art.tipFinal')}</p>
+        </div>
+        </ZoomScene>
       </div>
+
+      {(seatAssignmentReady || leavePool.length > 0) && (
+        <LeavePoolPanel entries={leavePool} onRestore={restoreFromLeave} onDropName={dropToLeave} />
+      )}
+      <p className="text-center text-xs text-muted-foreground mt-4">{t('seat.editor.art.tipFinal')}</p>
 
       <SeatCheckinDialog
         open={checkinOpen}

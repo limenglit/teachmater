@@ -1,7 +1,9 @@
-import { useState, useRef, useEffect, useMemo, type MouseEvent as ReactMouseEvent } from 'react';
+import { SeatActionBar, SeatCapacityBanner, SeatChartExport, SeatCheckinAction, useSeatWorkflowCopy } from './SeatWorkflow';
+import { concertAutoRows, concertExpansion, concertRowSeats, gridCapacity, seatHealth, shapeSeats } from '@/lib/seat-capacity';
+import { useState, useRef, useEffect, useMemo, useCallback, type MouseEvent as ReactMouseEvent } from 'react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { LayoutGrid, Shuffle, QrCode, Save, RotateCcw, Trash2, Pencil } from 'lucide-react';
+import { LayoutGrid, Shuffle, Save, RotateCcw, Trash2, Pencil } from 'lucide-react';
 import ExportButtons from '@/components/ExportButtons';
 import SeatCheckinDialog from '@/components/SeatCheckinDialog';
 import { useSeatExportQr } from './useSeatExportQr';
@@ -43,16 +45,6 @@ type RefKey = 'screen' | 'podium' | 'window' | 'frontDoor' | 'backDoor';
 type RefPositions = Record<RefKey, { x: number; y: number }>;
 type RefVisible = Record<RefKey, boolean>;
 
-function getAutoRowCount(totalStudents: number, baseSeatsPerRow: number, minRows = 2, maxRows = 10) {
-  if (totalStudents <= 0) return minRows;
-  for (let rows = minRows; rows <= maxRows; rows++) {
-    // Capacity with arithmetic growth: base, base+2, ...
-    const capacity = rows * (baseSeatsPerRow + rows - 1);
-    if (capacity >= totalStudents) return rows;
-  }
-  return maxRows;
-}
-
 function splitIntoGroups(names: string[], count: number) {
   const groups: string[][] = Array.from({ length: count }, () => []);
   names.forEach((n, i) => groups[i % count].push(n));
@@ -75,8 +67,9 @@ function buildDefaultRefPositions(roomWidth: number, roomHeight: number): RefPos
 
 export default function ConcertHall({ students }: Props) {
   const { t } = useLanguage();
+  const workflow = useSeatWorkflowCopy();
   const [seatsPerRow, setSeatsPerRow] = useState(12);
-  const [rowCount, setRowCount] = useState(() => getAutoRowCount(students.length, 12));
+  const [rowCount, setRowCount] = useState(() => concertAutoRows(students.length, 12));
   const [groupCount, setGroupCount] = useState(4);
   const [mode, setMode] = useState<ConcertSeatMode>('arcBalanced');
   const [genderSeatPolicy, setGenderSeatPolicy] = useState<GenderSeatPolicy>('none');
@@ -108,8 +101,14 @@ export default function ConcertHall({ students }: Props) {
   const restoredOnceRef = useRef(false);
 
   const seatCaps = useMemo(
-    () => Array.from({ length: rowCount }, (_, r) => seatsPerRow + r * 2),
+    () => concertRowSeats(rowCount, seatsPerRow),
     [rowCount, seatsPerRow]
+  );
+  // The chart always matches the current hall; people outside it count as unseated.
+  const seats = useMemo(() => shapeSeats(assignment, seatCaps), [assignment, seatCaps]);
+  const updateSeats = useCallback(
+    (update: (prev: string[][]) => string[][]) => setAssignment(prev => update(shapeSeats(prev, seatCaps))),
+    [seatCaps]
   );
 
   const genderStats = useMemo(() => {
@@ -140,8 +139,8 @@ export default function ConcertHall({ students }: Props) {
 
   // 请假池：双击座位移入，双击/拖回座位恢复
   const { leavePool, moveToLeave, restore: restoreFromLeave, dropName: dropToLeave } = useGridLeavePool({
-    assignment,
-    setAssignment,
+    assignment: seats,
+    setAssignment: updateSeats,
     isClosed: (i, j) => closedSeats.has(seatKey(i, j)),
     labelOf: (i, j) => `${i + 1}排${j + 1}号`,
   });
@@ -221,7 +220,7 @@ export default function ConcertHall({ students }: Props) {
   const roomWidth = Math.max(960, Math.round(maxArcWidth + 220));
   const lowestSeatY = stageY + 20 + maxRadius + seatR;
   const roomHeight = Math.max(700, Math.round(lowestSeatY + 100));
-  const zoom = useSceneZoom({ contentWidth: roomWidth, contentHeight: roomHeight });
+  const zoom = useSceneZoom({ contentWidth: roomWidth, contentHeight: roomHeight, autoFitWidth: roomWidth });
   useZoomGestures({ setScale: zoom.setScale, targetRef: zoom.containerRef });
   // Ship the real arc geometry so the student check-in view reproduces the same
   // fan angle and row radii instead of guessing with fixed constants.
@@ -235,12 +234,12 @@ export default function ConcertHall({ students }: Props) {
     seatCaps,
   };
   const seatReadiness = useMemo(
-    () => evaluateSeatCheckinReadiness(assignment),
-    [assignment]
+    () => evaluateSeatCheckinReadiness(seats),
+    [seats]
   );
   const seatAssignmentReady = seatReadiness.ready;
   const { className: exportClassName, resolveQrCode, handleSessionCreated } = useSeatExportQr({
-    seatData: assignment,
+    seatData: seats,
     studentNames: students.map(s => s.name),
     seatAssignmentReady,
     sceneConfig: exportSceneConfig,
@@ -261,9 +260,31 @@ export default function ConcertHall({ students }: Props) {
   const refTextClass = 'text-[11px] font-medium leading-none tracking-wide';
 
   useEffect(() => {
-    const nextRows = getAutoRowCount(students.length, seatsPerRow);
-    setRowCount(prev => (prev === nextRows ? prev : nextRows));
-  }, [students.length, seatsPerRow]);
+    const nextRows = concertAutoRows(students.length, seatsPerRow, closedSeats);
+    // A roster change may add rows, but never hides rows people already sit in.
+    const names = new Set(students.map(s => s.name));
+    const occupied = assignment.some(row => row.some(name => names.has(name)));
+    setRowCount(prev => (occupied ? Math.max(prev, nextRows) : nextRows));
+  }, [students.length]);
+
+  const changeSeatsPerRow = (raw: string) => {
+    const next = Math.max(6, Math.min(24, Number(raw)));
+    setSeatsPerRow(next);
+    setRowCount(concertAutoRows(students.length, next, closedSeats));
+  };
+
+  const capacityHealth = seatHealth(
+    students.map(s => s.name),
+    seats.flatMap((row, r) => row.filter((_, c) => !closedSeats.has(seatKey(r, c)))),
+    gridCapacity(seatCaps, closedSeats),
+  );
+  const expansion = capacityHealth.shortage > 0 ? concertExpansion(rowCount, seatsPerRow, students.length, closedSeats) : null;
+  const expandRoom = () => {
+    if (!expansion) return;
+    setSeatsPerRow(expansion.base);
+    setRowCount(expansion.rows);
+    toast.success(tFormat(workflow.expanded, expansion.added));
+  };
 
   useEffect(() => {
     if (restoredOnceRef.current) return;
@@ -315,8 +336,8 @@ export default function ConcertHall({ students }: Props) {
     const handleMouseMove = (e: MouseEvent) => {
       const refDrag = refDraggingRef.current;
       if (!refDrag) return;
-      const dx = e.clientX - refDrag.startX;
-      const dy = e.clientY - refDrag.startY;
+      const dx = (e.clientX - refDrag.startX) / zoom.scaleRef.current;
+      const dy = (e.clientY - refDrag.startY) / zoom.scaleRef.current;
       const key = refDrag.key;
       const nx = refDrag.origX + dx;
       const ny = refDrag.origY + dy;
@@ -487,6 +508,14 @@ export default function ConcertHall({ students }: Props) {
         });
       }
 
+      // Single-gender rows can leave gaps; use them rather than leave anyone unseated.
+      const leftover = [...maleQueue, ...femaleQueue, ...unknownQueue];
+      for (let r = 0; r < rowCount && leftover.length > 0; r++) {
+        for (let c = 0; c < seatCaps[r] && leftover.length > 0; c++) {
+          if (!rows[r][c] && !closedSeats.has(seatKey(r, c))) rows[r][c] = leftover.shift() ?? '';
+        }
+      }
+
       setAssignment(rows);
       return;
     }
@@ -525,7 +554,7 @@ export default function ConcertHall({ students }: Props) {
     genderSeatPolicy,
     genderFirst,
     centerRowsByGender,
-    assignment,
+    assignment: assignment.length > 0 ? seats : assignment,
     closedSeats: Array.from(closedSeats),
     updatedAt: new Date().toISOString(),
   });
@@ -603,22 +632,17 @@ export default function ConcertHall({ students }: Props) {
 
   return (
     <div onPointerUp={() => { setDragFrom(null); setDropTarget(null); }} onPointerCancel={() => { setDragFrom(null); setDropTarget(null); }} onMouseLeave={() => { setDragFrom(null); setDropTarget(null); }}>
+      <SeatCapacityBanner
+        health={capacityHealth}
+        {...(expansion ? { onExpand: expandRoom, expandLabel: tFormat(workflow.expandBy, expansion.added) } : {})}
+        {...(capacityHealth.shortage && !expansion ? { hint: workflow.limit } : {})}
+      />
       <SeatParametersPanel sceneLabel={t('seat.editor.scene.concert')}>
       <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
-        <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
-          {t('seat.editor.common.name')}
-          <Input
-            type="text"
-            value={recordName}
-            onChange={e => setRecordName(e.target.value)}
-            placeholder={t('seat.editor.common.namePlaceholder')}
-            className="h-8 w-full sm:w-72"
-          />
-        </label>
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           {t('seat.editor.concert.seatsPerRowBase')}
           <Input type="number" min={6} max={24} value={seatsPerRow}
-            onChange={e => setSeatsPerRow(Math.max(6, Math.min(24, Number(e.target.value))))} className="w-16 h-8 text-center" />
+            onChange={e => changeSeatsPerRow(e.target.value)} className="w-16 h-8 text-center" />
         </label>
         <div className="inline-flex items-center gap-2 text-sm text-muted-foreground px-2.5 h-8 rounded-md border border-border bg-muted/40">
           {t('seat.editor.concert.autoRows')}
@@ -689,11 +713,64 @@ export default function ConcertHall({ students }: Props) {
               onChange={e => setGroupCount(Math.max(2, Math.min(20, Number(e.target.value))))} className="w-16 h-8 text-center" />
           </label>
         )}
+        <Button variant="outline" onClick={() => setRefPositions(defaultRefPositions)}>
+          {t('seat.editor.common.resetReferences')}
+        </Button>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.screen} onChange={() => toggleRefVisible('screen')} className="accent-primary" /> {t('seat.editor.common.screen')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.podium} onChange={() => toggleRefVisible('podium')} className="accent-primary" /> {t('seat.editor.common.podium')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.window} onChange={() => toggleRefVisible('window')} className="accent-primary" /> {t('seat.editor.common.window')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.frontDoor} onChange={() => toggleRefVisible('frontDoor')} className="accent-primary" /> {t('seat.editor.common.frontDoor')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refVisible.backDoor} onChange={() => toggleRefVisible('backDoor')} className="accent-primary" /> {t('seat.editor.common.backDoor')}
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={refLocked} onChange={e => setRefLocked(e.target.checked)} className="accent-primary" /> {t('seat.editor.common.lockReferences')}
+          </label>
+        </div>
       </div>
       </SeatParametersPanel>
 
-      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-muted/20 p-3">
-        <div className="flex w-full sm:w-auto sm:min-w-[24rem] items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
+      <SeatActionBar
+        edit={<div className="flex flex-wrap gap-2">
+          <Button onClick={() => autoSeat(false)} className="gap-2">
+            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
+          </Button>
+          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
+            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (!window.confirm(t('seat.editor.common.clearConfirm'))) return;
+              setAssignment(seatCaps.map(cap => Array.from({ length: cap }, () => '')));
+            }}
+            className="gap-2"
+            title={t('seat.editor.common.clearTitle')}
+          >
+            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
+          </Button>
+        </div>}
+        manage={<>
+        <label className="flex w-full sm:w-auto items-center gap-2 text-sm text-muted-foreground">
+          {t('seat.editor.common.name')}
+          <Input
+            type="text"
+            value={recordName}
+            onChange={e => setRecordName(e.target.value)}
+            placeholder={t('seat.editor.common.namePlaceholder')}
+            className="h-8 w-full sm:w-72"
+          />
+        </label>
+        <div className="flex min-w-0 w-full flex-wrap items-center gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1">
           <Button variant="outline" onClick={saveToHistory} className="gap-2 h-8" disabled={assignment.length === 0}>
             <Save className="w-4 h-4" /> {t('seat.editor.common.saveHistory')}
           </Button>
@@ -748,30 +825,10 @@ export default function ConcertHall({ students }: Props) {
             <Trash2 className="w-4 h-4" />
           </Button>
         </div>
-        <Button variant="outline" onClick={() => setRefPositions(defaultRefPositions)}>
-          {t('seat.editor.common.resetReferences')}
-        </Button>
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.screen} onChange={() => toggleRefVisible('screen')} className="accent-primary" /> {t('seat.editor.common.screen')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.podium} onChange={() => toggleRefVisible('podium')} className="accent-primary" /> {t('seat.editor.common.podium')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.window} onChange={() => toggleRefVisible('window')} className="accent-primary" /> {t('seat.editor.common.window')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.frontDoor} onChange={() => toggleRefVisible('frontDoor')} className="accent-primary" /> {t('seat.editor.common.frontDoor')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refVisible.backDoor} onChange={() => toggleRefVisible('backDoor')} className="accent-primary" /> {t('seat.editor.common.backDoor')}
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={refLocked} onChange={e => setRefLocked(e.target.checked)} className="accent-primary" /> {t('seat.editor.common.lockReferences')}
-          </label>
-        </div>
-        {assignment.length > 0 && (
+        </>}
+        delivery={<>
+          <SeatCheckinAction onClick={() => { if (!students.length) { toast.info(workflow.prepare); return; } setCheckinOpen(true); }} />
+          <SeatChartExport>
           <ExportButtons
             targetRef={printRef}
             filename={recordName.trim() || t('seat.editor.scene.concertFile')}
@@ -780,35 +837,11 @@ export default function ConcertHall({ students }: Props) {
             onTitleChange={setRecordName}
             hideTitleInput
           />
-        )}
-        {assignment.length > 0 && (
-          <Button variant="outline" onClick={() => setCheckinOpen(true)} className="gap-2">
-            <QrCode className="w-4 h-4" /> {t('seat.editor.common.checkin')}
-          </Button>
-        )}
-        <div className="flex gap-2 ml-auto">
-          <Button variant="outline" onClick={() => autoSeat(true)} className="gap-2">
-            <Shuffle className="w-4 h-4" /> {t('seat.editor.common.randomSeat')}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              if (!window.confirm(t('seat.editor.common.clearConfirm'))) return;
-              setAssignment(seatCaps.map(cap => Array.from({ length: cap }, () => '')));
-            }}
-            className="gap-2"
-            title={t('seat.editor.common.clearTitle')}
-          >
-            <Trash2 className="w-4 h-4" /> {t('seat.editor.common.clear')}
-          </Button>
-          <Button onClick={() => autoSeat(false)} className="gap-2">
-            <LayoutGrid className="w-4 h-4" /> {t('seat.editor.common.autoSeat')}
-          </Button>
-        </div>
-      </div>
+          </SeatChartExport>
+        </>}
+      />
 
       <div ref={printRef}>
-        {assignment.length > 0 ? (
           <div className="space-y-2">
             <div className="flex justify-end">
               <ZoomControls scale={zoom.scale} onZoomIn={zoom.zoomIn} onZoomOut={zoom.zoomOut} onFit={zoom.fitToScreen} onReset={zoom.reset} />
@@ -855,7 +888,7 @@ export default function ConcertHall({ students }: Props) {
                   {t('seat.editor.concert.stageEmoji')}
                 </text>
 
-                {assignment.map((row, ri) => {
+                {seats.map((row, ri) => {
                   const r = rowRadii[ri] || startRadius;
                   const seatCount = row.length;
                   const totalAngle = arcAngle;
@@ -889,7 +922,7 @@ export default function ConcertHall({ students }: Props) {
                           if (!dropped) return;
                           e.preventDefault();
                           e.stopPropagation();
-                          setAssignment(prev => applyStudentDropToGrid(prev, dropped, ri, ci));
+                          updateSeats(prev => applyStudentDropToGrid(prev, dropped, ri, ci));
                         }}
                         onPointerDown={name && !isClosed ? (e) => {
                           e.stopPropagation();
@@ -907,7 +940,7 @@ export default function ConcertHall({ students }: Props) {
                             setDropTarget(null);
                             return;
                           }
-                          setAssignment(prev => {
+                          updateSeats(prev => {
                             const next = prev.map(rw => [...rw]);
                             const [fr, fc] = from.split('-').map(Number);
                             const [tr, tc] = to.split('-').map(Number);
@@ -975,26 +1008,18 @@ export default function ConcertHall({ students }: Props) {
             </div>
           </div>
         </div>
-        ) : (
-          <div className="text-center py-20 text-muted-foreground">
-            <p className="text-lg mb-2">{t('seat.editor.concert.startHint1')}</p>
-            <p className="text-sm">{tFormat(t('seat.editor.concert.startHint2'), rowCount)}</p>
-          </div>
-        )}
       </div>
 
-      {assignment.length > 0 && (
+      {(seatAssignmentReady || leavePool.length > 0) && (
         <LeavePoolPanel entries={leavePool} onRestore={restoreFromLeave} onDropName={dropToLeave} />
       )}
-      {assignment.length > 0 && (
-        <p className="text-center text-xs text-muted-foreground mt-4">
-          {t('seat.editor.concert.dragHint')}
-        </p>
-      )}
+      <p className="text-center text-xs text-muted-foreground mt-4">
+        {t('seat.editor.concert.dragHint')}
+      </p>
       <SeatCheckinDialog
         open={checkinOpen}
         onOpenChange={setCheckinOpen}
-        seatData={assignment}
+        seatData={seats}
         studentNames={students.map(s => s.name)}
         seatAssignmentReady={seatAssignmentReady}
         seatAssignedCount={seatReadiness.assignedCount}
